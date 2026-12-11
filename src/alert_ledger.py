@@ -218,11 +218,11 @@ class AlertLedger:
         self.path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
-def ledger_from_config(cfg: Dict[str, Any], state_dir: str | Path) -> AlertLedger:
+def ledger_from_config(cfg: Dict[str, Any], state_dir: str | Path, filename: str = "sent_alerts.json") -> AlertLedger:
     """Build an AlertLedger honouring the `deduplication` block in settings.yaml."""
     d_cfg = (cfg or {}).get("deduplication", {}) or {}
     return AlertLedger(
-        Path(state_dir) / "sent_alerts.json",
+        Path(state_dir) / filename,
         strict_never_repeat_symbol=bool(d_cfg.get("strict_never_repeat_symbol", True)),
         repeat_cooldown_days=int(d_cfg.get("repeat_cooldown_days", 20)),
     )

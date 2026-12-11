@@ -69,7 +69,7 @@ def run_live_scan(
     dry_run: bool = False,
 ) -> Dict[str, Any]:
     now = now_ist()
-    if not force and not is_nse_market_open(now):
+    if not force and not is_nse_market_open(now, buffer_after_close_min=0):
         logger.info("NSE market is currently closed (%s). Use --force to override.", now.strftime("%Y-%m-%d %H:%M IST"))
         return {"skipped": True, "reason": "market_closed"}
 
@@ -94,7 +94,9 @@ def run_live_scan(
     candidates_file = state_dir / "coiled_candidates.json"
 
     wl_state = _load_json(candidates_file, {"candidates": []})
-    saved_breadth = wl_state.get("nse_breadth50") or {}
+    intraday_state = _load_json(state_dir / "intraday_candidates.json", {})
+    current_intraday = intraday_state.get("scan_date") == now.date().isoformat()
+    saved_breadth = (intraday_state.get("nse_breadth50") if current_intraday else None) or wl_state.get("nse_breadth50") or {}
 
     # --- Breadth guard must not act on stale data ---------------------------
     # This used to read a breadth_ok baked into coiled_candidates.json and stay
@@ -146,6 +148,12 @@ def run_live_scan(
     if len(candidates) < len(raw_candidates):
         logger.info("Filtered out %d legacy pre-V2.1 candidate(s) from coiled_candidates.json.", len(raw_candidates) - len(candidates))
     cand_map: Dict[str, Dict[str, Any]] = {c["symbol"]: c for c in candidates}
+    # Intraday discovery is separate from the authoritative EOD state. Use only
+    # today's snapshot; older forming-bar setups must not leak into a new session.
+    if current_intraday:
+        for candidate in intraday_state.get("candidates", []):
+            if isinstance(candidate, dict) and candidate.get("symbol") and candidate.get("sl_mode") and "above_150sma" in candidate:
+                cand_map[candidate["symbol"]] = candidate
 
     # Merge custom watchlist symbols so they are always monitored live
     custom_syms = load_custom_watchlist(cfg["universe"]["custom_watchlist_abs"])
@@ -212,7 +220,7 @@ def run_live_scan(
                 cand_map[sym] = setup.to_dict()
 
     # Load the deduplication ledger (cooldown- or lifetime-scoped; see settings.yaml)
-    ledger = ledger_from_config(cfg, state_dir)
+    ledger = ledger_from_config(cfg, state_dir, "live_sent_alerts.json")
     logger.info("Dedup policy in force: %s", ledger.policy_label)
 
     notifier = TelegramNotifier(
@@ -230,6 +238,9 @@ def run_live_scan(
     seen_this_run: set[str] = set()
 
     for sym, cand in cand_map.items():
+        if not force and not is_nse_market_open(now_ist(), buffer_after_close_min=0):
+            logger.info("Market closed during live scan; stopping delivery.")
+            break
         sym_key = sym.strip().upper()
         if sym_key in seen_this_run:
             skipped_already_sent.append(sym_key)
@@ -264,6 +275,9 @@ def run_live_scan(
                 output_path=chart_path,
                 live_trigger=ev_dict,
             )
+            if not force and not is_nse_market_open(now_ist(), buffer_after_close_min=0):
+                logger.info("Market closed while preparing chart; stopping delivery.")
+                break
             delivered = notifier.send_photo(chart_path, caption)
         else:
             delivered = notifier.send_message(caption)

@@ -49,7 +49,7 @@ Upgraded to **V2.1 Core + Coil** using a strict In-Sample (`2022–2024`) → Bl
 | Stage | Workflow | Schedule (IST) | What It Does |
 |---|---|---|---|
 | **Stage 1 (EOD)** | `.github/workflows/eod_scanner.yml` | **15:47 IST** Mon–Fri (+ manual run) | Checks NIFTY 50 regime + computes live **NSE Breadth50** across all **~2,403 NSE EQ stocks** (`15mo` Daily OHLCV, 0 extra API calls), saves V2.1 Grade A/A+ setups to `state/coiled_candidates.json`, commits state, and sends **Telegram EOD Digest + Annotated Chart PNGs** for brand-new setups. |
-| **Stage 2 (Live)** | `.github/workflows/live_scanner.yml` | **Every 10 mins**, 09:17–15:33 IST Mon–Fri | Checks NIFTY 50 regime & EOD Breadth50 guard, monitors `state/coiled_candidates.json` (+ `config/custom_watchlist.txt`) on today's live forming Daily candle (`1d` with automatic NaN-today repair) for **Gap-and-Go**, **Breakout Trigger**, **Spring Retest**, and **Tight Coil Watch**. |
+| **Stage 2 (Live)** | `.github/workflows/live_scanner.yml` | **Every 10 mins**, 09:17–15:33 IST Mon–Fri | Runs live trigger checks on the EOD and current intraday watchlists (+ `config/custom_watchlist.txt`), and discovers new setups across the universe at most every 30 minutes on today's forming Daily candle (`1d` with automatic NaN-today repair) for **Gap-and-Go**, **Breakout Trigger**, **Spring Retest**, and **Tight Coil Watch**. |
 | **Stage 3 (Backtest)** | `.github/workflows/backtest_scanner.yml` | Manual (`workflow_dispatch`) | Runs zero-look-ahead V2.1 walk-forward historical backtest (`6mo`–`5y`, automatic +1y warmup + `^NSEI` + point-in-time `Breadth50` series) across NSE equities, logs every **Pole, Entry, Breakout, SL, TP1, TP2 & TP3 Date**, generates a multi-page **Executive PDF Report** (Gross + Net of 0.25% NSE costs), uploads artifacts, and sends the PDF to Telegram. |
 
 ---
@@ -77,6 +77,22 @@ Mitigations in place:
 ```bash
 gh workflow run live_scanner.yml --ref main
 ```
+
+### Intraday discovery
+
+During market hours Stage-2 also runs a full-universe discovery scan at most every
+`intraday_discovery.interval_minutes` (default 30). It evaluates the **forming** daily
+bar and sends qualifying pre-breakout setups marked LIVE; these can change or disappear
+before the close and are not equivalent to confirmed EOD setups. The snapshot is stored
+in `state/intraday_candidates.json` separately from the authoritative EOD watchlist and
+is used for live trigger monitoring on subsequent ticks, only on the same session day.
+Only symbols with a current-day bar are eligible. Fetch and regime/breadth guards still
+apply. The full-universe scan adds load and can be delayed or throttled by Yahoo.
+
+The scheduler is best-effort, so neither the 30-minute discovery interval nor live
+alert delivery is guaranteed. Manual dispatch follows market hours too; late scans
+stop sending once the market closes. No live scanner can guarantee detecting every
+short-lived move between runs.
 
 ### 2. Guards suppress alerts, not detection
 
@@ -160,6 +176,10 @@ unreachable, and it is what caught the "tripped breadth guard still wipes the wa
 **cooldown** policy: a symbol is suppressed for 20 days after alerting, then becomes eligible again for a
 genuinely new setup. Set `repeat_cooldown_days: 0` for the old once-per-lifetime behaviour, or
 `strict_never_repeat_symbol: false` to deduplicate per `(symbol, trigger)`.
+EOD setups, intraday discoveries, and live triggers now use separate ledgers
+(`sent_alerts.json`, `intraday_sent_alerts.json`, and `live_sent_alerts.json`), so an
+EOD or discovery alert does not suppress a later live trigger. Each category keeps
+its own cooldown; this can result in multiple alerts for the same symbol.
 
 > The lifetime behaviour is what previously left Stage-2 permanently muted: `BOROLTD` alerted on
 > 2026-11-17 and was then skipped on every subsequent run, forever.
