@@ -28,7 +28,7 @@ from src.alert_ledger import ledger_from_config
 from src.chart_generator import generate_pattern_chart
 from src.config_loader import load_config
 from src.data_fetcher import fetch_daily_batch, fetch_daily_single, fetch_nifty_benchmark
-from src.market_hours import is_nse_candle_incomplete_today, is_nse_trading_day, now_ist
+from src.market_hours import is_nse_candle_incomplete_today, is_nse_market_open, is_nse_trading_day, now_ist
 from src.pattern_detector import (
     DailyPatternSetup,
     compute_nse_breadth50,
@@ -115,8 +115,13 @@ def run_eod_scan(
     dry_run: bool = False,
     no_live_refresh: bool = False,
     include_live_bar: bool = False,
+    intraday: bool = False,
 ) -> Dict[str, Any]:
     now = now_ist()
+    if intraday and not is_nse_market_open(now, buffer_after_close_min=0):
+        return {"skipped": True, "reason": "market_closed"}
+    if intraday:
+        include_live_bar = True
     if not force and not is_nse_trading_day(now.date()):
         logger.info("Today (%s) is not an NSE trading day. Use --force to override.", now.date())
         return {"skipped": True, "reason": "non_trading_day"}
@@ -158,7 +163,7 @@ def run_eod_scan(
 
     state_dir = Path(cfg["runtime"]["state_dir"])
     state_dir.mkdir(parents=True, exist_ok=True)
-    state_file = state_dir / "coiled_candidates.json"
+    state_file = state_dir / ("intraday_candidates.json" if intraday else "coiled_candidates.json")
 
     # NOTE ON ORDERING (important):
     # Detection is deliberately run BEFORE the breadth gate decides whether to
@@ -280,6 +285,9 @@ def run_eod_scan(
     prelim_hits: List[Tuple[str, pd.DataFrame]] = []
 
     for sym, df_d in daily_map.items():
+        # Intraday signals require a bar for this session, not yesterday's stale close.
+        if intraday and (df_d.empty or pd.Timestamp(df_d.index[-1]).date() != today_ist):
+            continue
         setup, _ = detect_daily_pattern(
             sym,
             name_map.get(sym, sym),
@@ -312,6 +320,8 @@ def run_eod_scan(
             breadth50_pct=detection_breadth_pct,
             compute_vp=True,
         )
+        if intraday and (df_verified.empty or pd.Timestamp(df_verified.index[-1]).date() != today_ist):
+            continue
         if setup is not None and setup.total_score >= min_wl_score:
             matched.append((setup, vp, df_verified))
 
@@ -322,6 +332,10 @@ def run_eod_scan(
 
     scan_date = matched[0][0].scan_date if matched else (regime.get("as_of") or now.strftime("%Y-%m-%d"))
     candidates_payload = [m[0].to_dict() for m in matched]
+
+    # Do not publish a stale intraday scan if data acquisition ran past the bell.
+    if intraday and not is_nse_market_open(now_ist(), buffer_after_close_min=0):
+        return {"skipped": True, "reason": "market_closed_during_scan"}
 
     state_obj = {
         "version": "V2.1 Core + Coil",
@@ -343,7 +357,7 @@ def run_eod_scan(
     eligible_items = [m for m in matched if m[0].total_score >= min_alert_score]
     max_charts = int(s_cfg["max_eod_chart_alerts"])
 
-    ledger = ledger_from_config(cfg, state_dir)
+    ledger = ledger_from_config(cfg, state_dir, "intraday_sent_alerts.json") if intraday else ledger_from_config(cfg, state_dir)
 
     alert_items = []
     suppressed: List[str] = []
@@ -376,7 +390,7 @@ def run_eod_scan(
         extra_targets=cfg["runtime"].get("telegram_extra_targets", []),
     )
 
-    if alert_items or bool(t_cfg.get("send_eod_summary_even_if_empty", False)):
+    if not intraday and (alert_items or bool(t_cfg.get("send_eod_summary_even_if_empty", False))):
         digest_html = notifier.format_eod_digest(
             scan_date,
             len(daily_map),
@@ -392,6 +406,9 @@ def run_eod_scan(
     ts_ist = now.strftime("%Y-%m-%d %H:%M IST")
 
     for setup, vp, df_d in alert_items[:max_charts]:
+        if intraday and not is_nse_market_open(now_ist(), buffer_after_close_min=0):
+            logger.info("Market closed during intraday alerts; stopping delivery.")
+            break
         setup_dict = setup.to_dict()
         chart_path = charts_dir / f"EOD_{setup.symbol}_{scan_date}.png"
         if bool(t_cfg.get("send_charts", True)):
@@ -404,14 +421,22 @@ def run_eod_scan(
             )
             charts_generated.append(str(chart_path))
             caption = notifier.format_eod_setup_caption(setup_dict)
+            if intraday:
+                caption = "<b>LIVE SETUP — forming daily candle; may change before close</b>\n" + caption
+            if intraday and not is_nse_market_open(now_ist(), buffer_after_close_min=0):
+                logger.info("Market closed while preparing chart; stopping delivery.")
+                break
             delivered = notifier.send_photo(chart_path, caption)
         else:
-            delivered = notifier.send_message(notifier.format_eod_setup_caption(setup_dict))
+            caption = notifier.format_eod_setup_caption(setup_dict)
+            if intraday:
+                caption = "<b>LIVE SETUP — forming daily candle; may change before close</b>\n" + caption
+            delivered = notifier.send_message(caption)
 
         if not dry_run and delivered:
             ledger.mark_sent(
                 symbol=setup.symbol,
-                stage="EOD",
+                stage="INTRADAY" if intraday else "EOD",
                 alert_type="PRE_BREAKOUT",
                 price=setup.entry_price,
                 timestamp_ist=ts_ist,
@@ -479,6 +504,7 @@ def main() -> None:
     parser.add_argument("--config", default=None, help="Path to settings.yaml")
     parser.add_argument("--force", action="store_true", help="Run even on weekends/holidays")
     parser.add_argument("--limit", type=int, default=0, help="Limit number of symbols scanned (for testing)")
+    parser.add_argument("--intraday", action="store_true", help="Discover setups using the forming bar during market hours")
     parser.add_argument("--dry-run", action="store_true", help="Do not send Telegram messages")
     parser.add_argument("--no-live-refresh", action="store_true", help="Use bundled data/nse_universe.csv only")
     parser.add_argument(
@@ -501,6 +527,7 @@ def main() -> None:
         dry_run=args.dry_run,
         no_live_refresh=args.no_live_refresh,
         include_live_bar=args.include_live_bar,
+        intraday=args.intraday,
     )
     print(json.dumps(summary, indent=2))
 

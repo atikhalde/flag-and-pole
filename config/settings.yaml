@@ -115,6 +115,9 @@ trade_plan:
   round_trip_cost_pct: 0.25       # Realistic NSE STT + brokerage + slippage benchmark for backtest reports
   round_to_nse_tick: true         # Round Entry / SL / TP levels cleanly to ₹0.05 NSE tick size
 
+intraday_discovery:
+  interval_minutes: 30             # Full-universe forming-candle scan, subject to workflow cadence
+
 live_triggers:
   # Stage-2 Live Market Scanner evaluating TODAY's forming Daily Candle
   gap_and_go_min_gap_pct: 1.2     # Opens >= 1.2% above prev close near/above shelf ceiling

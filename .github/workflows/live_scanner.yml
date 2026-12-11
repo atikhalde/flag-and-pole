@@ -81,28 +81,41 @@ jobs:
           TELEGRAM_CHAT_ID_2: ${{ secrets.TELEGRAM_CHAT_ID_2 }}
           PYTHONPATH: ${{ github.workspace }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            python -m src.run_live_scan --force
-          else
-            python -m src.run_live_scan
-          fi
+          python -m src.run_live_scan
 
-      - name: Commit deduplication alert ledger
+      - name: Discover new intraday setups (at most every 30 minutes)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN_2: ${{ secrets.TELEGRAM_BOT_TOKEN_2 }}
+          TELEGRAM_CHAT_ID_2: ${{ secrets.TELEGRAM_CHAT_ID_2 }}
+          PYTHONPATH: ${{ github.workspace }}
+        run: python -m src.run_intraday_discovery
+
+      - name: Commit intraday state and alert ledgers
+        if: always()
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir -p /tmp/gh_state_out
-          [ -f state/sent_alerts.json ] && cp state/sent_alerts.json /tmp/gh_state_out/sent_alerts.json
+          for file in intraday_candidates.json intraday_sent_alerts.json live_sent_alerts.json; do
+            [ ! -f "state/$file" ] || cp "state/$file" "/tmp/gh_state_out/$file"
+          done
 
           for attempt in 1 2 3; do
             git fetch origin "${{ github.ref_name }}"
             git reset --hard "origin/${{ github.ref_name }}"
             mkdir -p state
-            if [ -f /tmp/gh_state_out/sent_alerts.json ]; then
-              python -m src.alert_ledger --merge-into state/sent_alerts.json --from /tmp/gh_state_out/sent_alerts.json
+            if [ -f /tmp/gh_state_out/intraday_candidates.json ]; then
+              cp /tmp/gh_state_out/intraday_candidates.json state/intraday_candidates.json
             fi
+            for file in intraday_sent_alerts.json live_sent_alerts.json; do
+              if [ -f "/tmp/gh_state_out/$file" ]; then
+                python -m src.alert_ledger --merge-into "state/$file" --from "/tmp/gh_state_out/$file"
+              fi
+            done
             # `git add` exits 128 if a pathspec is missing; never fail the run on that.
             git add -A state/
             if git diff --staged --quiet; then

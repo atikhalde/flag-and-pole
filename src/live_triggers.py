@@ -97,6 +97,11 @@ def evaluate_live_daily_triggers(
     prev_row = df.iloc[-2]
     session_date = pd.Timestamp(df.index[-1]).strftime("%Y-%m-%d")
 
+    ref_dt = as_of_dt or now_ist()
+    # Never treat a previous session's close as a live quote.
+    if session_date != ref_dt.date().isoformat():
+        return []
+
     # Track how many trading days elapsed since first breakout (pole_start_date)
     pole_start_str = candidate.get("pole_start_date")
     if pole_start_str:
