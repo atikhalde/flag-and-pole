@@ -1,6 +1,6 @@
 {
-  "policy": "strict_never_repeat_symbol",
-  "total_alerted_symbols": 8,
+  "policy": "cooldown_20d",
+  "total_alerted_symbols": 9,
   "alerted_symbols": {
     "AFFLE": {
       "stage": "EOD",
@@ -40,6 +40,16 @@
       "timestamp_ist": "2026-11-17 02:10 IST",
       "scan_date": "2026-11-16",
       "score": 81.6
+    },
+    "MARSONS": {
+      "stage": "EOD",
+      "alert_type": "PRE_BREAKOUT",
+      "price": 175.0,
+      "timestamp_ist": "2026-12-11 15:30 IST",
+      "alert_count": 1,
+      "scan_date": "2026-12-11",
+      "score": 80.5,
+      "pole_start_date": "2026-12-03"
     },
     "POONAWALLA": {
       "timestamp_ist": "2026-11-17 01:58 IST",
