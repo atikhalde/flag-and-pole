@@ -91,14 +91,20 @@ jobs:
           retention-days: 7
 
       - name: Commit updated coiled watchlist & alert ledger
+        if: always()
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir -p /tmp/gh_state_out
-          [ -f state/coiled_candidates.json ] && cp state/coiled_candidates.json /tmp/gh_state_out/coiled_candidates.json
-          [ -f state/sent_alerts.json ] && cp state/sent_alerts.json /tmp/gh_state_out/sent_alerts.json
+          # Persist successful deliveries even if a later scan/chart step fails.
+          # Do not overwrite a newer remote watchlist with an unchanged checkout.
+          for file in coiled_candidates.json sent_alerts.json; do
+            if [ -f "state/$file" ] && [ -n "$(git status --porcelain -- "state/$file")" ]; then
+              cp "state/$file" "/tmp/gh_state_out/$file"
+            fi
+          done
 
           for attempt in 1 2 3; do
             git fetch origin "${{ github.ref_name }}"

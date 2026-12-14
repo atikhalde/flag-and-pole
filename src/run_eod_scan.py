@@ -390,20 +390,36 @@ def run_eod_scan(
         extra_targets=cfg["runtime"].get("telegram_extra_targets", []),
     )
 
-    if not intraday and (alert_items or bool(t_cfg.get("send_eod_summary_even_if_empty", False))):
-        digest_html = notifier.format_eod_digest(
-            scan_date,
-            len(daily_map),
-            [m[0].to_dict() for m in alert_items],
-            nifty_regime=regime,
-        )
-        notifier.send_message(digest_html)
-
     charts_dir = Path(cfg["runtime"]["charts_dir"])
     charts_dir.mkdir(parents=True, exist_ok=True)
     charts_generated: List[str] = []
     newly_alerted: List[str] = []
     ts_ist = now.strftime("%Y-%m-%d %H:%M IST")
+    digest_delivered_symbols: set[str] = set()
+
+    # The digest itself is an alert. Record only the (up to 15) symbols it
+    # actually displays, so a failed chart send cannot repeat the same digest.
+    digest_items = alert_items[:15]
+    if not intraday and (digest_items or bool(t_cfg.get("send_eod_summary_even_if_empty", False))):
+        digest_html = notifier.format_eod_digest(
+            scan_date, len(daily_map), [m[0].to_dict() for m in digest_items], nifty_regime=regime,
+        )
+        # Telegram messages have a 4096-character limit. Avoid marking a
+        # symbol whose entry would have been truncated by send_message.
+        while len(digest_html) > 4096 and digest_items:
+            digest_items = digest_items[:-1]
+            digest_html = notifier.format_eod_digest(
+                scan_date, len(daily_map), [m[0].to_dict() for m in digest_items], nifty_regime=regime,
+            )
+        if (digest_items or bool(t_cfg.get("send_eod_summary_even_if_empty", False))) and notifier.send_message(digest_html) and not dry_run:
+            for setup, _, _ in digest_items:
+                ledger.mark_sent(
+                    symbol=setup.symbol, stage="EOD", alert_type="PRE_BREAKOUT",
+                    price=setup.entry_price, timestamp_ist=ts_ist,
+                    extra={"scan_date": scan_date, "score": setup.total_score, "pole_start_date": setup.pole_start_date},
+                )
+                digest_delivered_symbols.add(setup.symbol.strip().upper())
+                newly_alerted.append(setup.symbol)
 
     for setup, vp, df_d in alert_items[:max_charts]:
         if intraday and not is_nse_market_open(now_ist(), buffer_after_close_min=0):
@@ -433,7 +449,7 @@ def run_eod_scan(
                 caption = "<b>LIVE SETUP — forming daily candle; may change before close</b>\n" + caption
             delivered = notifier.send_message(caption)
 
-        if not dry_run and delivered:
+        if not dry_run and delivered and setup.symbol.strip().upper() not in digest_delivered_symbols:
             ledger.mark_sent(
                 symbol=setup.symbol,
                 stage="INTRADAY" if intraday else "EOD",

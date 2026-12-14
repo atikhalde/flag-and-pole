@@ -394,13 +394,13 @@ class TestDailyFlagScannerV21(unittest.TestCase):
             added = merged.merge_from(local_path)
             merged.save()
 
-            self.assertEqual(added, 1)
+            self.assertEqual(added, 2)
             reloaded = AlertLedger(remote_path)
             self.assertTrue(reloaded.is_sent("BOROLTD"))
             self.assertTrue(reloaded.is_sent("PARAGMILK"))
             self.assertTrue(reloaded.is_sent("GYFTR"))
-            # Original first-alert record for BOROLTD must remain untouched
-            self.assertEqual(reloaded.alerted_symbols["BOROLTD"]["timestamp_ist"], "2026-11-13 16:00 IST")
+            # Most recent delivery controls the cooldown after merging.
+            self.assertEqual(reloaded.alerted_symbols["BOROLTD"]["timestamp_ist"], "2026-11-16 10:00 IST")
 
     def test_eod_incomplete_intraday_bar_guard(self) -> None:
         from datetime import date
