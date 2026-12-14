@@ -33,7 +33,7 @@ permissions:
 
 # Serialise live scans so overlapping runs cannot interleave ledger writes.
 concurrency:
-  group: live-flag-scan
+  group: nse-alert-scans
   cancel-in-progress: false
 
 jobs:
@@ -100,7 +100,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir -p /tmp/gh_state_out
-          for file in intraday_candidates.json intraday_sent_alerts.json live_sent_alerts.json; do
+          for file in intraday_candidates.json intraday_sent_alerts.json live_sent_alerts.json daily_alerts.json; do
             [ ! -f "state/$file" ] || cp "state/$file" "/tmp/gh_state_out/$file"
           done
 
@@ -116,6 +116,9 @@ jobs:
                 python -m src.alert_ledger --merge-into "state/$file" --from "/tmp/gh_state_out/$file"
               fi
             done
+            if [ -f /tmp/gh_state_out/daily_alerts.json ]; then
+              python -m src.session_alert_ledger --merge-into state/daily_alerts.json --from /tmp/gh_state_out/daily_alerts.json
+            fi
             # `git add` exits 128 if a pathspec is missing; never fail the run on that.
             git add -A state/
             if git diff --staged --quiet; then

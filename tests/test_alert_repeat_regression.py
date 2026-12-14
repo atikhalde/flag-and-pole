@@ -47,7 +47,7 @@ def test_corrupt_ledger_fails_closed(tmp_path):
             AlertLedger(path)
 
 
-def test_eod_digest_delivery_is_not_repeated_if_chart_fails(tmp_path, monkeypatch):
+def test_eod_failed_chart_is_retried_then_not_repeated(tmp_path, monkeypatch):
     import src.run_eod_scan as eod
     df = _make_synthetic_flag_df(base_days=6, pole_days=2)
     df.index = pd.bdate_range(end='2026-11-20', periods=len(df))
@@ -66,7 +66,9 @@ def test_eod_digest_delivery_is_not_repeated_if_chart_fails(tmp_path, monkeypatc
     sent = []
     monkeypatch.setattr(eod.TelegramNotifier, 'send_message', lambda self, caption: sent.append(caption) or True)
     monkeypatch.setattr(eod.TelegramNotifier, 'send_photo', lambda *args: False)
+    assert eod.run_eod_scan(cfg)['newly_alerted'] == []
+    monkeypatch.setattr(eod.TelegramNotifier, 'send_photo', lambda *args: sent.append('photo') or True)
     assert eod.run_eod_scan(cfg)['newly_alerted'] == ['TEST']
     assert eod.run_eod_scan(cfg)['newly_alerted'] == []
-    assert len(sent) == 1
+    assert sent == ['photo']
     assert json.loads((tmp_path / 'sent_alerts.json').read_text())['alerted_symbols']['TEST']['alert_count'] == 1

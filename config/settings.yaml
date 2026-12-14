@@ -142,14 +142,10 @@ telegram:
   tradingview_url_template: "https://www.tradingview.com/chart/?symbol=NSE%3A{symbol}"
 
 deduplication:
-  # Symbol-level repeat-alert policy.
-  #   strict_never_repeat_symbol: true  + repeat_cooldown_days: 20  -> "cooldown" (DEFAULT)
-  #   strict_never_repeat_symbol: true  + repeat_cooldown_days: 0   -> "lifetime" (legacy, once ever)
-  #   strict_never_repeat_symbol: false                             -> "per_trigger" (per symbol+trigger)
-  #
-  # NOTE: "lifetime" is what previously left Stage-2 permanently muted — BOROLTD
-  # alerted on 2026-11-17 and was then skipped on every subsequent run forever.
-  # "cooldown" keeps the anti-spam intent while letting a genuinely new setup
-  # re-qualify once 20 trading-session-days have elapsed.
+  # Stock alerts are deduplicated by IST day, symbol, pole start date, and
+  # alert type across EOD, intraday discovery and live workflows. Different
+  # trigger types or a new setup may alert the same day; the same setup may
+  # alert again on the next day. The legacy settings below apply only to the
+  # legacy ledger API; scanners use the shared daily ledger instead.
   strict_never_repeat_symbol: true
-  repeat_cooldown_days: 20                # Suppress repeats for this many calendar days
+  repeat_cooldown_days: 20

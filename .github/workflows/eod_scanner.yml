@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: eod-flag-scan
+  group: nse-alert-scans
   cancel-in-progress: false
 
 jobs:
@@ -100,7 +100,7 @@ jobs:
           mkdir -p /tmp/gh_state_out
           # Persist successful deliveries even if a later scan/chart step fails.
           # Do not overwrite a newer remote watchlist with an unchanged checkout.
-          for file in coiled_candidates.json sent_alerts.json; do
+          for file in coiled_candidates.json sent_alerts.json daily_alerts.json; do
             if [ -f "state/$file" ] && [ -n "$(git status --porcelain -- "state/$file")" ]; then
               cp "state/$file" "/tmp/gh_state_out/$file"
             fi
@@ -115,6 +115,9 @@ jobs:
             fi
             if [ -f /tmp/gh_state_out/sent_alerts.json ]; then
               python -m src.alert_ledger --merge-into state/sent_alerts.json --from /tmp/gh_state_out/sent_alerts.json
+            fi
+            if [ -f /tmp/gh_state_out/daily_alerts.json ]; then
+              python -m src.session_alert_ledger --merge-into state/daily_alerts.json --from /tmp/gh_state_out/daily_alerts.json
             fi
             # `git add` exits 128 if a pathspec is missing, which killed this
             # step (and failed the run) whenever a state file did not exist yet.
