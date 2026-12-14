@@ -1,5 +1,24 @@
 {
   "policy": "cooldown_20d",
-  "total_alerted_symbols": 0,
-  "alerted_symbols": {}
+  "total_alerted_symbols": 2,
+  "alerted_symbols": {
+    "MANCREDIT": {
+      "stage": "LIVE",
+      "alert_type": "SPRING_RETEST",
+      "price": 307.2,
+      "timestamp_ist": "2026-12-14 09:45 IST",
+      "alert_count": 1,
+      "rvol": 0.51,
+      "session_date": "2026-12-14"
+    },
+    "MARSONS": {
+      "stage": "LIVE",
+      "alert_type": "SPRING_RETEST",
+      "price": 180.58,
+      "timestamp_ist": "2026-12-14 09:45 IST",
+      "alert_count": 1,
+      "rvol": 1.98,
+      "session_date": "2026-12-14"
+    }
+  }
 }
