@@ -179,7 +179,13 @@ genuinely new setup. Set `repeat_cooldown_days: 0` for the old once-per-lifetime
 EOD setups, intraday discoveries, and live triggers now use separate ledgers
 (`sent_alerts.json`, `intraday_sent_alerts.json`, and `live_sent_alerts.json`), so an
 EOD or discovery alert does not suppress a later live trigger. Each category keeps
-its own cooldown; this can result in multiple alerts for the same symbol.
+its own cooldown; this can result in multiple alerts for the same symbol. Within each category,
+a successfully delivered alert is recorded and suppressed on later scans during
+the cooldown (20 calendar days by default). Distinct categories can still alert on
+the same stock. Per-trigger mode retains all delivered trigger types. EOD digest
+entries count as delivered alerts even if the accompanying chart fails; failed
+Telegram deliveries are retried. Workflow persistence is best-effort: a runner
+termination or failed Git push after delivery can still cause a repeat.
 
 > The lifetime behaviour is what previously left Stage-2 permanently muted: `BOROLTD` alerted on
 > 2026-11-17 and was then skipped on every subsequent run, forever.

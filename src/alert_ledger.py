@@ -64,10 +64,13 @@ class AlertLedger:
             return
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            logger.warning("Failed to parse alert ledger %s (%s); starting fresh.", self.path, exc)
-            self.alerted_symbols = {}
-            return
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Cannot read alert ledger {self.path}; refusing to send duplicate alerts") from exc
+        if not isinstance(raw, dict) or not any(key in raw for key in ("alerted_symbols", "alerts")):
+            raise ValueError(f"Invalid alert ledger {self.path}; refusing to send duplicate alerts")
+
+        if any(key in raw and not isinstance(raw[key], dict) for key in ("alerted_symbols", "alerts")):
+            raise ValueError(f"Invalid alert ledger {self.path}; refusing to send duplicate alerts")
 
         # New strict permanent schema
         stored = raw.get("alerted_symbols", {})
@@ -82,11 +85,15 @@ class AlertLedger:
         if isinstance(legacy, dict):
             for key, meta in legacy.items():
                 sym = str(key).split(":")[0].strip().upper()
-                if sym and sym not in self.alerted_symbols:
+                if sym:
                     entry = dict(meta) if isinstance(meta, dict) else {}
                     entry.setdefault("stage", "LEGACY")
                     entry.setdefault("alert_type", str(key).split(":")[1] if ":" in str(key) else "ALERT")
-                    self.alerted_symbols[sym] = entry
+                    if sym not in self.alerted_symbols:
+                        self.alerted_symbols[sym] = entry
+                    else:
+                        existing = self.alerted_symbols[sym]
+                        existing["trigger_history"] = sorted(self._trigger_history(existing) | self._trigger_history(entry))
 
     # ----------------------------------------------------------- eligibility
     @property
@@ -150,8 +157,8 @@ class AlertLedger:
         ref = now or now_ist()
 
         if not self.strict_never_repeat_symbol:
-            # Deduplicate on (symbol, trigger_type) only.
-            return normalize_trigger(meta.get("alert_type")) != normalize_trigger(trigger_type)
+            # Keep every previously delivered trigger, not just the most recent.
+            return normalize_trigger(trigger_type) not in self._trigger_history(meta)
 
         if self.repeat_cooldown_days <= 0:
             return False  # legacy once-per-lifetime
@@ -160,6 +167,14 @@ class AlertLedger:
         if age is None:
             return False  # undated record -> cannot prove the cooldown elapsed
         return age >= self.repeat_cooldown_days
+
+    @staticmethod
+    def _trigger_history(meta: Dict[str, Any]) -> set[str]:
+        triggers = meta.get("trigger_history")
+        result = {normalize_trigger(t) for t in triggers} if isinstance(triggers, list) else set()
+        if meta.get("alert_type"):
+            result.add(normalize_trigger(meta["alert_type"]))
+        return result
 
     # -------------------------------------------------------------- mutation
     def mark_sent(
@@ -190,23 +205,40 @@ class AlertLedger:
         record["alert_count"] = seen
         if extra:
             record.update(extra)
+        record["trigger_history"] = sorted(self._trigger_history(prior) | {normalize_trigger(alert_type)})
         self.alerted_symbols[norm] = record
         if save_immediately:
             self.save()
 
     def merge_from(self, other_path: str | Path) -> int:
-        """
-        Losslessly union symbols from another alert ledger file into this ledger.
-        Preserves existing first-alert records intact and appends any newly alerted symbols.
-        Returns the count of newly added symbols.
+        """Merge new symbols, latest delivery times and all known trigger types.
+
+        Returns the number of changed symbol records. Unknown timestamps are
+        retained as a conservative fail-safe rather than allowing repeats.
         """
         other = AlertLedger(other_path)
-        added = 0
-        for sym, meta in other.alerted_symbols.items():
-            if sym not in self.alerted_symbols:
-                self.alerted_symbols[sym] = meta
-                added += 1
-        return added
+        changed = 0
+        for sym, incoming in other.alerted_symbols.items():
+            current = self.alerted_symbols.get(sym)
+            if current is None:
+                self.alerted_symbols[sym] = incoming.copy()
+                changed += 1
+                continue
+            old_time = self._parse_timestamp(current)
+            new_time = self._parse_timestamp(incoming)
+            if old_time is None:
+                merged = current.copy()
+            elif new_time is None or new_time > old_time:
+                merged = incoming.copy()
+            else:
+                merged = current.copy()
+            triggers = self._trigger_history(current) | self._trigger_history(incoming)
+            if triggers:
+                merged["trigger_history"] = sorted(triggers)
+            if merged != current:
+                self.alerted_symbols[sym] = merged
+                changed += 1
+        return changed
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -237,7 +269,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     target = AlertLedger(args.merge_into)
-    added_count = target.merge_from(args.src_path)
-    if added_count > 0 or not Path(args.merge_into).exists():
+    changed_count = target.merge_from(args.src_path)
+    if changed_count > 0 or not Path(args.merge_into).exists():
         target.save()
-    print(f"AlertLedger union-merge complete: added={added_count}, total={len(target.alerted_symbols)}")
+    print(f"AlertLedger union-merge complete: changed={changed_count}, total={len(target.alerted_symbols)}")
