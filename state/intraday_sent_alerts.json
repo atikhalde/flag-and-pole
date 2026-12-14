@@ -1,0 +1,36 @@
+{
+  "policy": "cooldown_20d",
+  "total_alerted_symbols": 3,
+  "alerted_symbols": {
+    "BBOX": {
+      "stage": "INTRADAY",
+      "alert_type": "PRE_BREAKOUT",
+      "price": 1124.5,
+      "timestamp_ist": "2026-12-14 09:30 IST",
+      "alert_count": 1,
+      "scan_date": "2026-12-14",
+      "score": 89.0,
+      "pole_start_date": "2026-12-07"
+    },
+    "MANCREDIT": {
+      "stage": "INTRADAY",
+      "alert_type": "PRE_BREAKOUT",
+      "price": 307.3,
+      "timestamp_ist": "2026-12-14 09:30 IST",
+      "alert_count": 1,
+      "scan_date": "2026-12-14",
+      "score": 78.5,
+      "pole_start_date": "2026-12-08"
+    },
+    "MARSONS": {
+      "stage": "INTRADAY",
+      "alert_type": "PRE_BREAKOUT",
+      "price": 176.4,
+      "timestamp_ist": "2026-12-14 09:30 IST",
+      "alert_count": 1,
+      "scan_date": "2026-12-14",
+      "score": 81.5,
+      "pole_start_date": "2026-12-03"
+    }
+  }
+}
