@@ -10,7 +10,10 @@
       "alert_count": 1,
       "scan_date": "2026-12-14",
       "score": 89.0,
-      "pole_start_date": "2026-12-07"
+      "pole_start_date": "2026-12-07",
+      "trigger_history": [
+        "PRE_BREAKOUT"
+      ]
     },
     "MANCREDIT": {
       "stage": "INTRADAY",
@@ -20,7 +23,10 @@
       "alert_count": 1,
       "scan_date": "2026-12-14",
       "score": 78.5,
-      "pole_start_date": "2026-12-08"
+      "pole_start_date": "2026-12-08",
+      "trigger_history": [
+        "PRE_BREAKOUT"
+      ]
     },
     "MARSONS": {
       "stage": "INTRADAY",
@@ -30,7 +36,10 @@
       "alert_count": 1,
       "scan_date": "2026-12-14",
       "score": 81.5,
-      "pole_start_date": "2026-12-03"
+      "pole_start_date": "2026-12-03",
+      "trigger_history": [
+        "PRE_BREAKOUT"
+      ]
     }
   }
 }
