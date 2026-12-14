@@ -40,7 +40,7 @@ Upgraded to **V2.1 Core + Coil** using a strict In-Sample (`2022–2024`) → Bl
      - **TP1 (`+4.5%`):** Book **45%** & move SL to **Breakeven**
      - **TP2 (`+10.0%`):** Book **30%** & trail SL up to **TP1**
      - **TP3 (`+18.0%`):** Ride final **25%** runner
-5. **Strict Never-Repeat Deduplication:** Permanent symbol-level ledger (`state/sent_alerts.json`) ensures the same stock is never alerted twice across scans, stages, or days.
+5. **Daily Setup Deduplication:** `state/daily_alerts.json` prevents the same symbol, setup and alert type from repeating on the same IST day across scans and stages.
 
 ---
 
@@ -48,7 +48,7 @@ Upgraded to **V2.1 Core + Coil** using a strict In-Sample (`2022–2024`) → Bl
 
 | Stage | Workflow | Schedule (IST) | What It Does |
 |---|---|---|---|
-| **Stage 1 (EOD)** | `.github/workflows/eod_scanner.yml` | **15:47 IST** Mon–Fri (+ manual run) | Checks NIFTY 50 regime + computes live **NSE Breadth50** across all **~2,403 NSE EQ stocks** (`15mo` Daily OHLCV, 0 extra API calls), saves V2.1 Grade A/A+ setups to `state/coiled_candidates.json`, commits state, and sends **Telegram EOD Digest + Annotated Chart PNGs** for brand-new setups. |
+| **Stage 1 (EOD)** | `.github/workflows/eod_scanner.yml` | **15:47 IST** Mon–Fri (+ manual run) | Checks NIFTY 50 regime + computes live **NSE Breadth50** across all **~2,403 NSE EQ stocks** (`15mo` Daily OHLCV, 0 extra API calls), saves V2.1 Grade A/A+ setups to `state/coiled_candidates.json`, commits state, and sends **Telegram annotated chart alerts** for brand-new setups. |
 | **Stage 2 (Live)** | `.github/workflows/live_scanner.yml` | **Every 10 mins**, 09:17–15:33 IST Mon–Fri | Runs live trigger checks on the EOD and current intraday watchlists (+ `config/custom_watchlist.txt`), and discovers new setups across the universe at most every 30 minutes on today's forming Daily candle (`1d` with automatic NaN-today repair) for **Gap-and-Go**, **Breakout Trigger**, **Spring Retest**, and **Tight Coil Watch**. |
 | **Stage 3 (Backtest)** | `.github/workflows/backtest_scanner.yml` | Manual (`workflow_dispatch`) | Runs zero-look-ahead V2.1 walk-forward historical backtest (`6mo`–`5y`, automatic +1y warmup + `^NSEI` + point-in-time `Breadth50` series) across NSE equities, logs every **Pole, Entry, Breakout, SL, TP1, TP2 & TP3 Date**, generates a multi-page **Executive PDF Report** (Gross + Net of 0.25% NSE costs), uploads artifacts, and sends the PDF to Telegram. |
 
@@ -142,7 +142,7 @@ What still reaches Telegram:
 |---|---|
 | Annotated chart + trade plan per stock setup | ✅ |
 | Live breakout / gap-and-go / spring trigger | ✅ |
-| EOD digest of new setups | ✅ |
+| Individual EOD setup alerts | ✅ |
 | Backtest PDF (manual Stage-3 run) | ✅ |
 | Guard pause / no-setups / data outage | ❌ job summary + logs only |
 
@@ -172,23 +172,21 @@ unreachable, and it is what caught the "tripped breadth guard still wipes the wa
 
 ### 6. Repeat-alert policy
 
-`deduplication.strict_never_repeat_symbol: true` together with `repeat_cooldown_days: 20` gives a
-**cooldown** policy: a symbol is suppressed for 20 days after alerting, then becomes eligible again for a
-genuinely new setup. Set `repeat_cooldown_days: 0` for the old once-per-lifetime behaviour, or
-`strict_never_repeat_symbol: false` to deduplicate per `(symbol, trigger)`.
-EOD setups, intraday discoveries, and live triggers now use separate ledgers
-(`sent_alerts.json`, `intraday_sent_alerts.json`, and `live_sent_alerts.json`), so an
-EOD or discovery alert does not suppress a later live trigger. Each category keeps
-its own cooldown; this can result in multiple alerts for the same symbol. Within each category,
-a successfully delivered alert is recorded and suppressed on later scans during
-the cooldown (20 calendar days by default). Distinct categories can still alert on
-the same stock. Per-trigger mode retains all delivered trigger types. EOD digest
-entries count as delivered alerts even if the accompanying chart fails; failed
-Telegram deliveries are retried. Workflow persistence is best-effort: a runner
-termination or failed Git push after delivery can still cause a repeat.
+Stock alerts are sent once per **IST calendar day, symbol, setup (pole start date),
+and alert type**, across EOD, intraday discovery, and live scans. Thus the same
+pre-breakout setup is not repeated by both intraday and EOD; a different live
+trigger or a new setup can still alert the same day, and the setup can alert again
+on a later day. If a setup date is missing, matching is conservative: the same
+symbol and alert type are suppressed for that day regardless of setup date.
 
-> The lifetime behaviour is what previously left Stage-2 permanently muted: `BOROLTD` alerted on
-> 2026-11-17 and was then skipped on every subsequent run, forever.
+The shared `state/daily_alerts.json` is committed between scans; Actions workflows
+are serialized to avoid concurrent deliveries. Existing category ledgers seed the
+new ledger on rollout. EOD sends each stock once as a chart (or text) instead of
+both a digest and a chart. A failed delivery can be retried; GitHub runner or push
+failure after Telegram accepts a message can still cause a repeat because delivery
+and ledger persistence are not atomic. Telegram timeout retries can also duplicate
+an accepted message. Other ways of running scanners concurrently must be serialized
+externally. Legacy cooldown configuration is no longer used for stock alert eligibility.
 
 Dependencies are pinned with `~=` compatible-release bounds so an upstream major version cannot silently
 break all three workflows.

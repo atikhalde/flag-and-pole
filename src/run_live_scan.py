@@ -3,7 +3,7 @@ Stage-2 Live Market Scanner (Pure Daily Forming Candle Triggers — V2 Option A)
 Runs every 15 minutes during NSE trading hours (09:15 - 15:30 IST) via GitHub Actions.
 Reads state/coiled_candidates.json (+ config/custom_watchlist.txt), verifies NIFTY 50 Regime
 Guard, fetches today's live forming Daily candle via yfinance, evaluates Breakout / Gap-and-Go
-/ Spring / Coil triggers, strictly deduplicates alerts via state/sent_alerts.json, and sends
+/ Spring / Coil triggers, deduplicates alerts via state/daily_alerts.json, and sends
 annotated Telegram chart alerts.
 """
 
@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from src.alert_ledger import ledger_from_config
+from src.session_alert_ledger import SessionAlertLedger
 from src.chart_generator import generate_pattern_chart
 from src.config_loader import load_config
 from src.data_fetcher import fetch_daily_batch, fetch_nifty_benchmark
@@ -219,9 +220,10 @@ def run_live_scan(
             if setup is not None and setup.total_score >= min_wl_score:
                 cand_map[sym] = setup.to_dict()
 
-    # Load the deduplication ledger (cooldown- or lifetime-scoped; see settings.yaml)
+    # Keep the legacy delivery ledger for compatibility and seed the shared daily history.
     ledger = ledger_from_config(cfg, state_dir, "live_sent_alerts.json")
-    logger.info("Dedup policy in force: %s", ledger.policy_label)
+    session_ledger = SessionAlertLedger(state_dir / "daily_alerts.json")
+    logger.info("Dedup policy in force: once per setup and alert type per IST day")
 
     notifier = TelegramNotifier(
         bot_token=cfg["runtime"]["telegram_bot_token"],
@@ -257,7 +259,7 @@ def run_live_scan(
         ev = events[0]
 
         # Deduplicate on the specific trigger that actually fired.
-        if not ledger.is_eligible(sym_key, ev.trigger_type, now=now):
+        if not session_ledger.is_eligible(now.date(), sym_key, cand.get("pole_start_date"), ev.trigger_type):
             skipped_already_sent.append(sym_key)
             continue
 
@@ -283,13 +285,14 @@ def run_live_scan(
             delivered = notifier.send_message(caption)
 
         if not dry_run and delivered:
+            session_ledger.mark_sent(now.date(), sym_key, cand.get("pole_start_date"), ev.trigger_type)
             ledger.mark_sent(
                 symbol=sym_key,
                 stage="LIVE",
                 alert_type=ev.trigger_type,
                 price=ev.live_price,
                 timestamp_ist=ev.timestamp_ist,
-                extra={"rvol": ev.projected_rvol_vs_base, "session_date": ev.session_date},
+                extra={"rvol": ev.projected_rvol_vs_base, "session_date": ev.session_date, "pole_start_date": cand.get("pole_start_date")},
             )
         fired.append(ev_dict)
 
@@ -309,7 +312,7 @@ def run_live_scan(
         f"- Monitored: **{len(cand_map)}**\n"
         f"- New triggers: **{len(fired)}**"
         + (f" ({fired_syms})" if fired_syms else "")
-        + f"\n- Suppressed by dedup ({ledger.policy_label}): **{len(skipped_already_sent)}**\n",
+        + f"\n- Suppressed by daily setup dedup: **{len(skipped_already_sent)}**\n",
     )
     return {
         "skipped": False,

@@ -9,7 +9,7 @@ Upper-Pole Hold >= 65%, Pole 18-42%, and Upper-Flag Coil >= 20%.
 Outputs:
   1. Updates state/coiled_candidates.json for Stage-2 Live Market Scanner
   2. Generates dark-theme annotated Daily Chart PNGs for top Grade A / A+ setups
-  3. Sends Telegram EOD Digest + Individual Annotated Chart Photo Alerts (strict never-repeat)
+  3. Sends one annotated chart or text alert per setup and type per IST day
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Tuple
 import pandas as pd
 
 from src.alert_ledger import ledger_from_config
+from src.session_alert_ledger import SessionAlertLedger
 from src.chart_generator import generate_pattern_chart
 from src.config_loader import load_config
 from src.data_fetcher import fetch_daily_batch, fetch_daily_single, fetch_nifty_benchmark
@@ -359,12 +360,13 @@ def run_eod_scan(
 
     ledger = ledger_from_config(cfg, state_dir, "intraday_sent_alerts.json") if intraday else ledger_from_config(cfg, state_dir)
 
+    session_ledger = SessionAlertLedger(state_dir / "daily_alerts.json")
     alert_items = []
     suppressed: List[str] = []
     seen_this_run: set[str] = set()
     for item in eligible_items:
         sym_key = item[0].symbol.strip().upper()
-        if sym_key in seen_this_run or not ledger.is_eligible(sym_key, "PRE_BREAKOUT", now=now):
+        if sym_key in seen_this_run or not session_ledger.is_eligible(now.date(), sym_key, item[0].pole_start_date, "PRE_BREAKOUT"):
             suppressed.append(sym_key)
             continue
         seen_this_run.add(sym_key)
@@ -374,7 +376,7 @@ def run_eod_scan(
         logger.info(
             "Dedup suppressed %d symbol(s) (policy=%s): %s",
             len(suppressed),
-            ledger.policy_label,
+            "daily_per_setup_and_type",
             ", ".join(suppressed),
         )
 
@@ -395,31 +397,10 @@ def run_eod_scan(
     charts_generated: List[str] = []
     newly_alerted: List[str] = []
     ts_ist = now.strftime("%Y-%m-%d %H:%M IST")
-    digest_delivered_symbols: set[str] = set()
-
-    # The digest itself is an alert. Record only the (up to 15) symbols it
-    # actually displays, so a failed chart send cannot repeat the same digest.
-    digest_items = alert_items[:15]
-    if not intraday and (digest_items or bool(t_cfg.get("send_eod_summary_even_if_empty", False))):
-        digest_html = notifier.format_eod_digest(
-            scan_date, len(daily_map), [m[0].to_dict() for m in digest_items], nifty_regime=regime,
-        )
-        # Telegram messages have a 4096-character limit. Avoid marking a
-        # symbol whose entry would have been truncated by send_message.
-        while len(digest_html) > 4096 and digest_items:
-            digest_items = digest_items[:-1]
-            digest_html = notifier.format_eod_digest(
-                scan_date, len(daily_map), [m[0].to_dict() for m in digest_items], nifty_regime=regime,
-            )
-        if (digest_items or bool(t_cfg.get("send_eod_summary_even_if_empty", False))) and notifier.send_message(digest_html) and not dry_run:
-            for setup, _, _ in digest_items:
-                ledger.mark_sent(
-                    symbol=setup.symbol, stage="EOD", alert_type="PRE_BREAKOUT",
-                    price=setup.entry_price, timestamp_ist=ts_ist,
-                    extra={"scan_date": scan_date, "score": setup.total_score, "pole_start_date": setup.pole_start_date},
-                )
-                digest_delivered_symbols.add(setup.symbol.strip().upper())
-                newly_alerted.append(setup.symbol)
+    # Send each stock once, as a chart (or text), not in both a digest and a
+    # chart. Empty-summary opt-in remains available for operational users.
+    if not intraday and not alert_items and bool(t_cfg.get("send_eod_summary_even_if_empty", False)):
+        notifier.send_message(notifier.format_eod_digest(scan_date, len(daily_map), [], nifty_regime=regime))
 
     for setup, vp, df_d in alert_items[:max_charts]:
         if intraday and not is_nse_market_open(now_ist(), buffer_after_close_min=0):
@@ -449,7 +430,8 @@ def run_eod_scan(
                 caption = "<b>LIVE SETUP — forming daily candle; may change before close</b>\n" + caption
             delivered = notifier.send_message(caption)
 
-        if not dry_run and delivered and setup.symbol.strip().upper() not in digest_delivered_symbols:
+        if not dry_run and delivered:
+            session_ledger.mark_sent(now.date(), setup.symbol, setup.pole_start_date, "PRE_BREAKOUT")
             ledger.mark_sent(
                 symbol=setup.symbol,
                 stage="INTRADAY" if intraday else "EOD",
