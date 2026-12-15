@@ -18,11 +18,11 @@
     "MANCREDIT": {
       "stage": "INTRADAY",
       "alert_type": "PRE_BREAKOUT",
-      "price": 307.3,
-      "timestamp_ist": "2026-12-14 09:30 IST",
-      "alert_count": 1,
-      "scan_date": "2026-12-14",
-      "score": 78.5,
+      "price": 307.95,
+      "timestamp_ist": "2026-12-15 09:30 IST",
+      "alert_count": 2,
+      "scan_date": "2026-12-15",
+      "score": 77.0,
       "pole_start_date": "2026-12-08",
       "trigger_history": [
         "PRE_BREAKOUT"
