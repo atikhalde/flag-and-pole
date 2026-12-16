@@ -249,6 +249,51 @@ class TestHorizonWorkflowWiring(unittest.TestCase):
         self.assertIn("run_gap_backtest", steps)
 
 
+class TestHorizonStudyCliHelpers(unittest.TestCase):
+    """The offline CLI's stats/segmentation helpers used by sections 5-6."""
+
+    def test_sign_test_p_matches_exact_binomial(self) -> None:
+        import scripts.horizon_study as hs
+
+        # 10 wins 0 losses -> two-sided p = 2 * (1/1024)
+        self.assertAlmostEqual(hs._sign_test_p(0, 10), 2 / 1024, places=6)
+        # even split -> p = 1.0
+        self.assertAlmostEqual(hs._sign_test_p(5, 10), 1.0, places=6)
+        self.assertEqual(hs._sign_test_p(0, 0), 1.0)
+
+    def test_segment_bucketers(self) -> None:
+        import scripts.horizon_study as hs
+
+        self.assertEqual(hs._bucket_wait(3.0), "wait 3")
+        self.assertEqual(hs._bucket_gap(5.5), "gap 5-6%")
+        self.assertEqual(hs._bucket_gap(6.2), "gap 6-7%")
+        self.assertEqual(hs._bucket_gap(7.9), "gap 7-8%")
+        self.assertEqual(hs._bucket_risk(3.5), "risk 3-5%")
+        self.assertEqual(hs._bucket_risk(6.0), "risk 5-8%")
+        self.assertEqual(hs._bucket_risk(9.0), "risk 8-12%")
+        self.assertEqual(hs._bucket_risk(20.0), "risk 12-25%")
+
+    def test_normalize_keeps_engine_context_columns(self) -> None:
+        import pandas as pd
+        import scripts.horizon_study as hs
+
+        df = pd.DataFrame(
+            [
+                {
+                    "symbol": "X", "entry_date": "2025-03-04",
+                    "return_pct": 12.5, "hold_days": 9, "risk_pct": 4.4,
+                    "wait_days": 2, "gap_open_pct": 6.1, "touch_ema": "EMA9/EMA15",
+                    "outcome": "EMA_BREAK_EXIT",
+                    "fwd_ret_5d": 1.0, "capped_ret_15d": 3.0,
+                }
+            ]
+        )
+        rows = hs._normalize(df)
+        self.assertEqual(len(rows), 1)
+        for k in ("wait_days", "gap_open_pct", "touch_ema", "capped_ret_15d"):
+            self.assertIn(k, rows[0])
+
+
 class TestHorizonPdfPage(unittest.TestCase):
     def test_gap_pdf_renders_holding_period_page(self) -> None:
         from src.gap_backtester import compute_gap_summary

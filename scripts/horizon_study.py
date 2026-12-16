@@ -10,7 +10,11 @@ Re-runs `src.strategy_lab.holding_period_study` on a trades CSV and prints:
   2. per-year breakdown for every rule (regime robustness of the holding period);
   3. distribution of the fixed-horizon returns (win %, p25/p50/p75/p90);
   4. pairwise head-to-head: how often each fixed horizon beats the trail return
-     on the same trade.
+     on the same trade;
+  5. segment cuts (wait / gap / touch EMA / risk / gap weekday) of the fixed-horizon
+     net return;
+  6. paired robustness of the hold cap vs the current trail: sign test, bootstrap
+     CI of the paired difference and the upside clipped off the biggest winners.
 
 Reads either:
   * the engine CSV (`output/backtest/gap_pullback_trades_*.csv`) which carries
@@ -51,8 +55,10 @@ def _normalize(df: pd.DataFrame) -> list[dict]:
         ren["risk_pct"] = "risk_pct_calc"
     if ren:
         df = df.rename(columns=ren)
+    # keep engine + derived context columns so the deep cuts can segment on them
     keep = [
-        "symbol", "entry_date", "return_pct", "hold_days", "risk_pct",
+        "symbol", "entry_date", "gap_date", "return_pct", "hold_days", "risk_pct",
+        "wait_days", "gap_pct", "gap_open_pct", "touch_ema", "outcome",
         "fwd_ret_5d", "fwd_ret_15d", "fwd_ret_30d", "fwd_ret_50d",
         "capped_ret_5d", "capped_ret_15d", "capped_ret_30d", "capped_ret_50d", "capped_ret_60d",
     ]
@@ -60,6 +66,36 @@ def _normalize(df: pd.DataFrame) -> list[dict]:
     for _, row in df.iterrows():
         out.append({k: row[k] for k in keep if k in df.columns})
     return out
+
+
+def _bucket_wait(v: float) -> str:
+    return f"wait {int(v)}"
+
+
+def _bucket_gap(v: float) -> str:
+    if v < 6.0:
+        return "gap 5-6%"
+    if v < 7.0:
+        return "gap 6-7%"
+    return "gap 7-8%"
+
+
+def _bucket_risk(v: float) -> str:
+    if v < 5.0:
+        return "risk 3-5%"
+    if v < 8.0:
+        return "risk 5-8%"
+    if v < 12.0:
+        return "risk 8-12%"
+    return "risk 12-25%"
+
+
+def _sign_test_p(k: int, n: int) -> float:
+    """Two-sided exact binomial sign-test p-value (p=0.5) — no scipy needed."""
+    if n <= 0:
+        return 1.0
+    tail = sum(math.comb(n, i) for i in range(0, min(k, n - k) + 1))
+    return min(1.0, 2.0 * tail / (2 ** n))
 
 
 def _q(series: pd.Series, q: float) -> str:
@@ -220,26 +256,105 @@ def main() -> int:
 
     print()
     print("=" * 160)
-    print("5. FIXED-HORIZON RETURN BY WAIT / GAP / DOW (avg net % at 5/15/30/50d, n)")
+    print("5. SEGMENT CUTS — avg net % of fixed holds vs realized trail (n)")
     print("=" * 160)
-    if "entry_date" in pdf.columns and "symbol" in pdf.columns:
-        pdf["dow"] = pd.to_datetime(pdf["entry_date"], errors="coerce").dt.day_name().str[:3]
-    # optional context columns if present (engine CSV)
-    for ctx in ["wait_days", "gap_pct", "touch_ema", "risk_pct"]:
-        if ctx not in pdf.columns:
+    if "entry_date" in pdf.columns:
+        pdf["entry_dt"] = pd.to_datetime(pdf["entry_date"], errors="coerce")
+        pdf["dow"] = pdf["entry_dt"].dt.day_name().str[:3]
+    # "gap_pct" in derived CSVs vs "gap_open_pct" in the engine CSV
+    gap_col = "gap_pct" if "gap_pct" in pdf.columns else (
+        "gap_open_pct" if "gap_open_pct" in pdf.columns else None
+    )
+    seg_specs = []
+    if "wait_days" in pdf.columns:
+        seg_specs.append(("wait_days", lambda v: _bucket_wait(float(v)), ["wait 1", "wait 2", "wait 3", "wait 4"]))
+    if gap_col:
+        seg_specs.append((gap_col, lambda v: _bucket_gap(float(v)), ["gap 5-6%", "gap 6-7%", "gap 7-8%"]))
+    if "touch_ema" in pdf.columns:
+        seg_specs.append(("touch_ema", lambda v: str(v), ["EMA9/EMA15", "EMA9", "EMA15"]))
+    if "risk_pct" in pdf.columns:
+        seg_specs.append(("risk_pct", lambda v: _bucket_risk(float(v)),
+                          ["risk 3-5%", "risk 5-8%", "risk 8-12%", "risk 12-25%"]))
+    if "dow" in pdf.columns:
+        seg_specs.append(("dow", lambda v: str(v), ["Mon", "Tue", "Wed", "Thu", "Fri"]))
+
+    for ctx, bucket, order in seg_specs:
+        if pdf[ctx].dropna().empty:
             continue
-        vals = sorted(pdf[ctx].dropna().unique())[:12]
+        pdf[f"_{ctx}_seg"] = pdf[ctx].map(
+            lambda v: "?" if pd.isna(v) else bucket(v)
+        )
+        segs = [s for s in order if (pdf[f"_{ctx}_seg"] == s).sum() > 0]
+        extra = sorted(set(pdf[f"_{ctx}_seg"].dropna().unique()) - set(order) - {"?"})
+        segs += extra
         print(f"\n  by {ctx}:")
-        print(f"  {'segment':<14} " + " ".join(f"{('hold '+str(h)+'d'):>16}" for h in HORIZONS))
-        for seg in vals:
-            d = pdf[pdf[ctx] == seg]
-            if len(d) < 5:
+        print(f"  {'segment':<13} {'n':>4} {'trail':>8} " + " ".join(f"{('cap '+str(h)+'d'):>8}" for h in CAP_HORIZONS)
+              + " " + " ".join(f"{('hold '+str(h)+'d'):>8}" for h in HORIZONS))
+        for seg in segs:
+            d = pdf[pdf[f"_{ctx}_seg"] == seg]
+            if len(d) < 3:
                 continue
-            cells = []
+            trail = d["return_pct"].dropna()
+            cells = [f"{trail.mean() - args.cost:>+8.1f}" if len(trail) else f"{'–':>8}"]
+            for h in CAP_HORIZONS:
+                col = f"capped_ret_{h}d"
+                v = d[col].dropna() if col in d.columns else pd.Series(dtype=float)
+                cells.append(f"{v.mean() - args.cost:>+8.1f}" if len(v) else f"{'–':>8}")
             for h in HORIZONS:
-                v = d[f"fwd_ret_{h}d"].dropna()
-                cells.append(f"{'–':>16}" if not len(v) else f"{v.mean() - args.cost:>+9.1f}%(n{len(v):<4})")
-            print(f"  {str(seg):<14} " + " ".join(cells))
+                col = f"fwd_ret_{h}d"
+                v = d[col].dropna() if col in d.columns else pd.Series(dtype=float)
+                cells.append(f"{v.mean() - args.cost:>+8.1f}" if len(v) else f"{'–':>8}")
+            print(f"  {str(seg):<13} {len(d):>4} " + " ".join(cells))
+
+    print()
+    print("=" * 160)
+    print("6. PAIRED ROBUSTNESS — hold cap vs current trail, same trade (net %)")
+    print("=" * 160)
+    if "return_pct" in pdf.columns:
+        trail_net = pdf["return_pct"] - args.cost
+        print(f"{'rule':<12} {'n':>4} {'mean diff':>10} {'median':>8} {'wins':>6} {'losses':>7} "
+              f"{'sign p':>8} {'boot 95% CI':>20} {'trail net':>10} {'cap net':>9}")
+        rng = np.random.default_rng(12345)
+        for h in CAP_HORIZONS:
+            col = f"capped_ret_{h}d"
+            if col not in pdf.columns:
+                continue
+            cap_net = pdf[col] - args.cost
+            m = cap_net.notna() & trail_net.notna()
+            if m.sum() < 3:
+                continue
+            diff = (cap_net[m] - trail_net[m]).to_numpy(dtype=float)
+            n = len(diff)
+            wins = int((diff > 0).sum())
+            losses = int((diff < 0).sum())
+            p = _sign_test_p(min(wins, losses), wins + losses)
+            # bootstrap the mean paired difference
+            boot = rng.choice(diff, size=(2000, n), replace=True).mean(axis=1)
+            lo, hi = np.percentile(boot, [2.5, 97.5])
+            print(f"cap {h}d     {n:>4} {diff.mean():>+10.2f} {np.median(diff):>+8.2f} "
+                  f"{wins:>6} {losses:>7} {p:>8.3f} {'[' + format(lo, '+.2f') + ', ' + format(hi, '+.2f') + ']':>20} "
+                  f"{trail_net[m].mean():>+10.2f} {cap_net[m].mean():>+9.2f}")
+        print("  diff = cap net % minus trail net % on the SAME trade; sign p = two-sided exact binomial")
+        print("  boot 95% CI = 2000-resample bootstrap of the mean paired difference")
+        print()
+        print("  sensitivity — drop the top-1/3/5 single-trade gains to test tail dependence:")
+        print(f"  {'rule':<12} {'full':>9} {'drop top1':>10} {'drop top3':>10} {'drop top5':>10}")
+        for h in CAP_HORIZONS:
+            col = f"capped_ret_{h}d"
+            if col not in pdf.columns:
+                continue
+            cap_net = pdf[col] - args.cost
+            m = cap_net.notna() & trail_net.notna()
+            if m.sum() < 6:
+                continue
+            d_tmp = pdf[m].copy()
+            d_tmp["_trail"] = trail_net[m].to_numpy()
+            d_tmp["_cap"] = cap_net[m].to_numpy()
+            cells = []
+            for k in (0, 1, 3, 5):
+                dd = d_tmp.sort_values("_cap", ascending=False).iloc[k:]
+                cells.append(f"{(dd['_cap'] - dd['_trail']).mean():>+10.2f}")
+            print(f"cap {h}d     {cells[0]:>9} {cells[1]} {cells[2]} {cells[3]}")
 
     return 0
 
