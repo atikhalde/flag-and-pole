@@ -340,7 +340,7 @@ class TestV2SignalGates(unittest.TestCase):
             bounce_bar=(103.5, 105.5, 103.2, 105.0),
         )
         default_trades = _run(_make_df(bars))
-        self.assertEqual(len(default_trades), 1)      # cap (max_risk) off by default
+        self.assertEqual(len(default_trades), 1)      # 8.62% passes the default 25% ceiling
         self.assertGreater(default_trades[0].risk_pct, 6.0)
 
         cfg = _cfg()
@@ -350,6 +350,20 @@ class TestV2SignalGates(unittest.TestCase):
         cfg2 = _cfg()
         cfg2["gap_pullback"] = dict(cfg2["gap_pullback"], min_risk_pct=9.0)
         self.assertEqual(_run(_make_df(bars), cfg=cfg2), [])
+
+    def test_tail_ceiling_rejects_structural_outliers(self) -> None:
+        # v5: swing low 78 vs entry 105 -> initial risk ~25.7% (> the 25% ceiling)
+        bars = self._base(
+            gap_bar=(106.0, 108.0, 105.5, 107.0),
+            touch_bar=(106.0, 106.5, 78.0, 105.0),   # flash-crash wick far below entry
+            bounce_bar=(103.5, 105.5, 103.2, 105.0),
+        )
+        self.assertEqual(_run(_make_df(bars)), [])   # rejected by the default 25% ceiling
+        cfg = _cfg()
+        cfg["gap_pullback"] = dict(cfg["gap_pullback"], max_risk_pct=30.0)
+        trades = _run(_make_df(bars), cfg=cfg)
+        self.assertEqual(len(trades), 1)
+        self.assertGreater(trades[0].risk_pct, 25.0)
 
 
 class TestV3EdgeGates(unittest.TestCase):
@@ -550,7 +564,7 @@ class TestRunnerWiring(unittest.TestCase):
         self.assertTrue(g["require_both_ema_touch"])    # v2: deep pullback required
         self.assertEqual(g["sl_buffer_pct"], 0.02)      # literal 0.02% buffer
         self.assertEqual(g["min_risk_pct"], 3.0)        # v4: SL floor (drops <3% whipsaw stops)
-        self.assertEqual(g["max_risk_pct"], 0.0)        # SL cap off (a <=6% cap fails validation)
+        self.assertEqual(g["max_risk_pct"], 25.0)       # v5: tail ceiling (tight caps fail validation)
         self.assertEqual(g["ema_fast"], 9)
         self.assertEqual(g["ema_slow"], 15)
 

@@ -136,7 +136,7 @@ def run_gap_backtest(
 
     logger.info(
         "Stage 3B Gap-Up EMA Pullback Backtest starting | Period=%s (%s -> %s, warmup from %s) | Symbols=%d | "
-        "Gap=%.1f-%.1f%% Close>=%.1f%% Wait<=%dd DOW=%s Entry=%.0f-%.0f Risk>=%.1f%% DeepTouch=%s SL Buffer=%.3g%%",
+        "Gap=%.1f-%.1f%% Close>=%.1f%% Wait<=%dd DOW=%s Entry=%.0f-%.0f Risk=%.1f-%.0f%% DeepTouch=%s SL Buffer=%.3g%%",
         period,
         eff_start,
         eff_end,
@@ -150,6 +150,7 @@ def run_gap_backtest(
         float(g_cfg.get("min_entry_price", 100.0)),
         float(g_cfg.get("max_entry_price", 2000.0)),
         float(g_cfg.get("min_risk_pct", 3.0)),
+        float(g_cfg.get("max_risk_pct", 25.0)),
         bool(g_cfg.get("require_both_ema_touch", True)),
         float(g_cfg.get("sl_buffer_pct", 0.02)),
     )
@@ -263,7 +264,7 @@ def run_gap_backtest(
         "min_entry_price": float(g_cfg.get("min_entry_price", 100.0)),
         "max_entry_price": float(g_cfg.get("max_entry_price", 2000.0)),
         "min_risk_pct": float(g_cfg.get("min_risk_pct", 3.0)),
-        "max_risk_pct": float(g_cfg.get("max_risk_pct", 0.0)),
+        "max_risk_pct": float(g_cfg.get("max_risk_pct", 25.0)),
         "sl_buffer_pct": float(g_cfg.get("sl_buffer_pct", 0.02)),
         "date_from": eff_start,
         "date_to": eff_end,
@@ -289,13 +290,17 @@ def run_gap_backtest(
         caption = (
             f"📊 <b>NSE STAGE 3B GAP-UP EMA PULLBACK BACKTEST ({period.upper()})</b>\n"
             f"📅 {eff_start} → {eff_end} | 🔎 Scanned: <b>{len(daily_map)}</b> NSE stocks\n"
-            f"🛡 Rules (v4): <b>Gap {meta['min_gap_pct']:g}–{meta['max_gap_pct']:g}% on "
+            f"🛡 Rules (v5): <b>Gap {meta['min_gap_pct']:g}–{meta['max_gap_pct']:g}% on "
             f"{'/'.join(meta.get('allowed_gap_dows', ['Mon', 'Wed'])) or 'any day'} + "
             f"Close ≥{meta['min_close_gain_pct']:g}% → entry ₹{meta['min_entry_price']:g}–"
             f"{meta['max_entry_price']:g} → "
             f"{'Deep ' if meta['require_both_ema_touch'] else ''}EMA9/15 touch ≤{meta['max_wait_days']}d → "
-            f"EMA9 bounce entry → SL swing−{meta['sl_buffer_pct']:g}% (risk ≥{meta['min_risk_pct']:g}%) "
+            f"EMA9 bounce entry → SL swing−{meta['sl_buffer_pct']:g}% "
+            f"(risk {meta['min_risk_pct']:g}–{meta['max_risk_pct']:g}%) "
             f"→ trail on close &lt; EMA9</b>\n\n"
+            f"⚠ <b>Gapped-through stops:</b> {summary.get('gapped_exits', 0)} exits opened BELOW the stop "
+            f"(cannot fill at SL) | <b>+10% mark-ups:</b> touched {summary.get('mfe10_touched', 0)}, "
+            f"kept ≥+10%: {summary.get('mfe10_kept', 0)} (no TP by design)\n\n"
             f"📈 <b>Key Results (Gross / Net 0.25% NSE Cost):</b>\n"
             f"• Trades: <b>{summary['total_trades']}</b> (Win Rate <b>{summary['win_rate_pct']:.1f}%</b>)\n"
             f"• Initial SL: <b>{summary['sl_hits']}</b> | EMA9-Break Exits: <b>{summary['ema_break_exits']}</b> | "

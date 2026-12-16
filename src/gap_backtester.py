@@ -25,10 +25,13 @@ the user's Gap-Up Pullback strategy rules:
                   sides — penny stocks and thin large-caps are edge-free)
   Rule 7  SL: below the pullback swing low (min Low from the day after the gap
                   through the bounce day) with sl_buffer_pct buffer (0.02%)
-                  v4 risk band: min_risk_pct=3.0 rejects entries whose stop
+                  v4/v5 risk band: min_risk_pct=3.0 rejects entries whose stop
                   sits <3% below entry (the whipsaw zone: 36% win, 49%
-                  stopped). max_risk_pct=0 (off) — a <=6% cap was tested and
-                  FAILS (worst-side netPF 4.23 -> 2.39).
+                  stopped); max_risk_pct=25 is a tail ceiling for structural
+                  outliers (swing low >25% below entry = flash-crash wick —
+                  the only trade above it lost -26.98%). Tight caps <=6/8/10%
+                  FAIL on the v4 set (worst-side netPF 4.76 -> 2.41/1.94/3.08)
+                  while the 25% ceiling lifts it 4.76 -> 5.94.
   Rule 8  TRAIL: stop stays static while every candle closes above EMA9
   Rule 9  BREAK: any candle closing below EMA9 moves the SL to just below that
                   candle's low (same buffer); the trade exits when that SL is hit
@@ -46,6 +49,14 @@ v4 SL floor (validated on the v3 report, n=337 — GAP_BACKTEST_ANALYSIS.md
 section 9): min_risk_pct=3.0 drops the <3% whipsaw stops and lifts the
 worst-side net PF 4.23 -> 4.92, win rate 54.4% -> 63.8%, avg net
 +5.93% -> +7.33% (IS n69 / OOS n191, keeps 84% of trades).
+
+v5 tail ceiling (validated on the v4 report, n=282 — GAP_BACKTEST_ANALYSIS.md
+section 10): max_risk_pct=25 rejects structural-outlier stops (the single
+trade above it lost -26.98%) and lifts the worst-side net PF 4.76 -> 5.94
+with total profit unchanged (+2203% -> +2230%). Tight caps <=6/8/10% fail
+(2.41/1.94/3.08) — deep-SL trades are net winners; only the >25% outlier
+is broken structure. Gapped-through stops (exit opens below the stop, 19%)
+are honest market fills and stay modelled as-is.
 
 Zero-look-ahead guarantees:
   - EMA9/EMA15 are causal (ewm at bar t uses only bars <= t).
@@ -242,7 +253,7 @@ def backtest_single_symbol(
     min_body = float(g_cfg.get("min_bounce_body_pct", 0.0))
     sl_buffer = float(g_cfg.get("sl_buffer_pct", 0.02))
     min_risk = float(g_cfg.get("min_risk_pct", 3.0))  # v4: SL floor — drops the <3% whipsaw zone
-    max_risk = float(g_cfg.get("max_risk_pct", 0.0))  # v4: SL cap stays OFF (<=6% cap fails validation)
+    max_risk = float(g_cfg.get("max_risk_pct", 25.0))  # v5: tail ceiling for structural outliers
     min_entry = float(g_cfg.get("min_entry_price", 100.0))
     max_entry = float(g_cfg.get("max_entry_price", 2000.0))
 
@@ -442,6 +453,10 @@ def compute_gap_summary(
             "avg_loss_pct": 0.0,
             "profit_factor": 0.0,
             "avg_mfe_pct": 0.0,
+            "gapped_exits": 0,
+            "gapped_pct": 0.0,
+            "mfe10_touched": 0,
+            "mfe10_kept": 0,
             "avg_hold_days": 0.0,
             "avg_wait_days": 0.0,
             "max_drawdown_pct": 0.0,
@@ -468,6 +483,12 @@ def compute_gap_summary(
     mfes = np.array([t.max_gain_pct for t in ordered], dtype=float)
     holds = np.array([t.hold_days for t in ordered], dtype=float)
     waits = np.array([t.wait_days for t in ordered], dtype=float)
+
+    # Report-transparency stats (audit 2026-12): exits that opened below the
+    # active stop (gap-through) and the +10% mark-up bookkeeping.
+    gapped = sum(1 for t in ordered if t.exit_price < t.final_sl_price - 1e-9)
+    mfe10_touched = int(np.sum(mfes >= 10.0))
+    mfe10_kept = int(np.sum((mfes >= 10.0) & (rets >= 10.0)))
 
     sl_hits = sum(1 for t in ordered if t.outcome == "SL_HIT")
     ema_breaks = sum(1 for t in ordered if t.outcome == "EMA_BREAK_EXIT")
@@ -570,6 +591,10 @@ def compute_gap_summary(
         "avg_loss_pct": round(float(np.mean(losses)), 2) if len(losses) else 0.0,
         "profit_factor": profit_factor,
         "avg_mfe_pct": round(float(np.mean(mfes)), 2),
+        "gapped_exits": int(gapped),
+        "gapped_pct": round(gapped / total * 100.0, 1) if total else 0.0,
+        "mfe10_touched": mfe10_touched,
+        "mfe10_kept": mfe10_kept,
         "avg_hold_days": round(float(np.mean(holds)), 1),
         "avg_wait_days": round(float(np.mean(waits)), 1),
         "max_drawdown_pct": round(max_dd, 2),

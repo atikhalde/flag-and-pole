@@ -75,12 +75,13 @@ def _rules_label(meta: Dict[str, Any]) -> str:
     hi = float(meta.get("max_entry_price", 2000.0))
     hi_s = f"{hi / 1000:g}k" if hi >= 1000 else f"{hi:g}"
     risk_lo = float(meta.get("min_risk_pct", 3.0))
+    risk_hi = float(meta.get("max_risk_pct", 25.0))
     touch = "deep" if meta.get("require_both_ema_touch", True) else "EMA9/15"
     # Kept terse on purpose: this string is drawn into fixed-width page headers
     # (banner subtitle, fontsize 8.3) — verified to fit within the page width.
     return (
-        f"{dows} · ₹{lo:g}–{hi_s} · risk≥{risk_lo:g}% · Gap {gap:g}–{max_gap:g}% + Close ≥{cl:g}% → "
-        f"{touch} ≤{wait}d → EMA9 bounce → SL−{buf:g}% → trail <EMA9"
+        f"{dows} · ₹{lo:g}–{hi_s} · risk {risk_lo:g}–{risk_hi:g}% · Gap {gap:g}–{max_gap:g}% + "
+        f"Close≥{cl:g}% → {touch} ≤{wait}d → EMA9 bounce→ SL−{buf:g}% → trail <EMA9"
     )
 
 
@@ -126,7 +127,8 @@ def _render_summary_page(
         ax_kpi, xs[1], y_top, cw, ch,
         "Overall Win Rate",
         f"{summary['win_rate_pct']:.1f}%",
-        f"Initial SL Hit: {summary['sl_hits']} ({summary['sl_rate_pct']:.1f}%)",
+        f"SL Hit: {summary['sl_hits']} | Gapped exits: {summary.get('gapped_exits', 0)} "
+        f"({summary.get('gapped_pct', 0.0):.0f}%)",
         GREEN if summary["win_rate_pct"] >= 55 else AMBER,
     )
     _draw_kpi_card(
@@ -149,7 +151,9 @@ def _render_summary_page(
         ax_kpi, xs[0], y_bot, cw, ch,
         "Avg Return / Trade",
         f"{summary['avg_return_pct']:+.2f}%",
-        f"Net ({cost_pct:.2f}% cost): {summary.get('net_avg_return_pct', summary['avg_return_pct']):+.2f}%  |  MFE: +{summary['avg_mfe_pct']:.1f}%",
+        f"Net {summary.get('net_avg_return_pct', summary['avg_return_pct']):+.1f}%"
+        f" | MFE +{summary['avg_mfe_pct']:.1f}%"
+        f" | ≥+10% kept {summary.get('mfe10_kept', 0)}/{summary.get('mfe10_touched', 0)}",
         GREEN if summary["avg_return_pct"] > 0 else RED,
     )
     _draw_kpi_card(
@@ -312,6 +316,7 @@ def _render_trade_table_pages(
         ("Exit ₹", 0.058, "right"),
         ("Result", 0.070, "center"),
         ("Ret %", 0.046, "right"),
+        ("MFE %", 0.046, "right"),
         ("R", 0.037, "right"),
     ]
     total_w = sum(c[1] for c in col_specs)
@@ -374,6 +379,7 @@ def _render_trade_table_pages(
                 f"{t.exit_price:.2f}",
                 res_lbl,
                 f"{t.return_pct:+.1f}%",
+                f"{t.max_gain_pct:+.1f}%",
                 f"{t.r_multiple:+.1f}R",
             ]
 
@@ -404,7 +410,7 @@ def _render_trade_table_pages(
                     elif c_i in (10, 11) and val != "-":
                         col_txt = RED if c_i == 10 else AMBER
                         fw = "bold"
-                    elif c_i in (15, 16):
+                    elif c_i in (15, 16, 17):
                         col_txt = GREEN if t.return_pct > 0 else RED
                         fw = "bold"
                     elif val == "-":
