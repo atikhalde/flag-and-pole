@@ -198,6 +198,8 @@ break all three workflows.
 1. Go to **Settings → Secrets and variables → Actions → New repository secret**:
    - **Bot #1 (Primary):** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
    - **Bot #2 (Optional Broadcast):** `TELEGRAM_BOT_TOKEN_2`, `TELEGRAM_CHAT_ID_2`
+   - **Bot #3 (Optional Broadcast):** `TELEGRAM_BOT_TOKEN_3`, `TELEGRAM_CHAT_ID_3`
+   - All three stages (Stage 1 EOD, Stage 2 Live, Stage 3 Backtest PDF) deliver to every configured bot. Bot #3 can be added independently of Bot #2, and if `TELEGRAM_BOT_TOKEN_3` is omitted the primary bot token is used for chat #3.
 2. Go to **Settings → Actions → General → Workflow permissions** → enable **Read and write permissions**.
 3. Run **Stage 1 - NSE Daily EOD Flag Scanner** once from the **Actions** tab to seed `state/coiled_candidates.json`.
 

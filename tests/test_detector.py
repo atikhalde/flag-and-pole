@@ -256,14 +256,47 @@ class TestDailyFlagScannerV21(unittest.TestCase):
         self.assertIn("NSE Breadth50", digest)
         self.assertIn("58.0%", digest)
 
-        prev = {k: os.environ.get(k) for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_BOT_TOKEN_2", "TELEGRAM_CHAT_ID_2")}
+        prev = {
+            k: os.environ.get(k)
+            for k in (
+                "TELEGRAM_BOT_TOKEN",
+                "TELEGRAM_CHAT_ID",
+                "TELEGRAM_BOT_TOKEN_2",
+                "TELEGRAM_CHAT_ID_2",
+                "TELEGRAM_BOT_TOKEN_3",
+                "TELEGRAM_CHAT_ID_3",
+            )
+        }
         try:
             os.environ["TELEGRAM_BOT_TOKEN"] = "t1"
             os.environ["TELEGRAM_CHAT_ID"] = "c1"
             os.environ["TELEGRAM_BOT_TOKEN_2"] = "t2"
             os.environ["TELEGRAM_CHAT_ID_2"] = "c2"
+            os.environ["TELEGRAM_BOT_TOKEN_3"] = "t3"
+            os.environ["TELEGRAM_CHAT_ID_3"] = "c3"
             cfg2 = load_config()
-            self.assertEqual(cfg2["runtime"]["telegram_extra_targets"], [("t2", "c2")])
+            self.assertEqual(cfg2["runtime"]["telegram_extra_targets"], [("t2", "c2"), ("t3", "c3")])
+            self.assertEqual(cfg2["runtime"]["telegram_bot_token_3"], "t3")
+            self.assertEqual(cfg2["runtime"]["telegram_chat_id_3"], "c3")
+
+            # Bot #3 works independently of Bot #2 (e.g. only bots 1 and 3 set)
+            os.environ.pop("TELEGRAM_BOT_TOKEN_2", None)
+            os.environ.pop("TELEGRAM_CHAT_ID_2", None)
+            cfg3 = load_config()
+            self.assertEqual(cfg3["runtime"]["telegram_extra_targets"], [("t3", "c3")])
+
+            # Missing bot-3 token falls back to the primary bot token
+            os.environ.pop("TELEGRAM_BOT_TOKEN_3", None)
+            cfg4 = load_config()
+            self.assertEqual(cfg4["runtime"]["telegram_extra_targets"], [("t1", "c3")])
+
+            tn3 = TelegramNotifier(
+                bot_token="t1",
+                chat_id="c1",
+                enabled=True,
+                extra_targets=[("t3", "c3")],
+            )
+            self.assertEqual(tn3.targets, [("t1", "c1"), ("t3", "c3")])
         finally:
             for k, v in prev.items():
                 if v is None:
