@@ -184,7 +184,7 @@ class TestEntryAndStopRules(unittest.TestCase):
     def test_same_day_touch_and_bounce_enters_that_close(self) -> None:
         bars = [FLAT] * 44
         bars[40] = (106.0, 108.0, 105.5, 107.0)
-        bars[41] = (102.5, 104.5, 101.0, 104.0)   # deep-pierces EMA9+EMA15, closes green above EMA9
+        bars[41] = (102.5, 104.5, 100.9, 104.0)   # deep-pierces EMA9+EMA15, closes green above EMA9
         bars[42] = (100.5, 102.0, 100.4, 101.4)   # opens below the SL -> exit at open
         df = _make_df(bars)
         d = [ts.strftime("%Y-%m-%d") for ts in df.index]
@@ -196,8 +196,9 @@ class TestEntryAndStopRules(unittest.TestCase):
         self.assertEqual(t.entry_date, d[41])
         self.assertEqual(t.entry_price, 104.0)          # Rule 6: fill at bounce close
         self.assertEqual(t.touch_ema, "EMA9/EMA15")    # deep touch (both lines)
-        self.assertEqual(t.swing_low, 101.0)
-        self.assertEqual(t.sl_price, 100.95)            # 101.0 * 0.9998 floored to tick
+        self.assertEqual(t.swing_low, 100.9)
+        self.assertEqual(t.sl_price, 100.85)            # 100.9 * 0.9998 floored to tick
+        self.assertGreaterEqual(t.risk_pct, 3.0)        # clears the v4 SL floor
         self.assertEqual(t.outcome, "SL_HIT")
         self.assertEqual(t.exit_price, 100.5)           # gap-down exit fills at the open
 
@@ -300,7 +301,11 @@ class TestV2SignalGates(unittest.TestCase):
 
     def test_shallow_touch_taken_when_deep_touch_disabled(self) -> None:
         cfg = _cfg()
-        cfg["gap_pullback"] = dict(cfg["gap_pullback"], require_both_ema_touch=False)
+        # isolate the deep-touch gate: this shallow scenario has ~2.45% risk,
+        # which the v4 SL floor (min_risk_pct 3.0) would otherwise reject
+        cfg["gap_pullback"] = dict(
+            cfg["gap_pullback"], require_both_ema_touch=False, min_risk_pct=0.0
+        )
         bars = self._base(
             gap_bar=(106.0, 108.0, 105.5, 107.0),
             touch_bar=(102.5, 104.5, 101.5, 104.0),
@@ -335,7 +340,7 @@ class TestV2SignalGates(unittest.TestCase):
             bounce_bar=(103.5, 105.5, 103.2, 105.0),
         )
         default_trades = _run(_make_df(bars))
-        self.assertEqual(len(default_trades), 1)      # band off by default
+        self.assertEqual(len(default_trades), 1)      # cap (max_risk) off by default
         self.assertGreater(default_trades[0].risk_pct, 6.0)
 
         cfg = _cfg()
@@ -352,10 +357,11 @@ class TestV3EdgeGates(unittest.TestCase):
 
     @staticmethod
     def _bars():
-        # Same-day-touch setup (gap idx40, deep touch + bounce idx41, exit idx42)
+        # Same-day-touch setup (gap idx40, deep touch + bounce idx41, exit idx42);
+        # low 100.9 keeps entry->SL risk at ~3.03% (clears the v4 SL floor)
         bars = [FLAT] * 44
         bars[40] = (106.0, 108.0, 105.5, 107.0)
-        bars[41] = (102.5, 104.5, 101.0, 104.0)
+        bars[41] = (102.5, 104.5, 100.9, 104.0)
         bars[42] = (100.5, 102.0, 100.4, 101.4)
         return bars
 
@@ -451,13 +457,15 @@ class TestFuzzInvariants(unittest.TestCase):
 
     def test_random_walks_produce_structurally_valid_trades(self) -> None:
         cfg = _cfg()
-        # fuzz exercises the signal/exit mechanics, not the v3 gate set:
-        # allow every gap-day weekday and disable the entry price band
+        # fuzz exercises the signal/exit mechanics, not the v3/v4 gate set:
+        # allow every gap-day weekday, disable the entry price band and the
+        # SL risk floor (random-walk swings sit too close to entry for those)
         cfg["gap_pullback"] = dict(
             cfg["gap_pullback"],
             allowed_gap_dows=[],
             min_entry_price=0.0,
             max_entry_price=0.0,
+            min_risk_pct=0.0,
         )
         total_trades = 0
         for seed in (7, 21, 99):
@@ -541,8 +549,8 @@ class TestRunnerWiring(unittest.TestCase):
         self.assertEqual(g["max_entry_price"], 2000.0)
         self.assertTrue(g["require_both_ema_touch"])    # v2: deep pullback required
         self.assertEqual(g["sl_buffer_pct"], 0.02)      # literal 0.02% buffer
-        self.assertEqual(g["min_risk_pct"], 0.0)        # risk band off by default
-        self.assertEqual(g["max_risk_pct"], 0.0)
+        self.assertEqual(g["min_risk_pct"], 3.0)        # v4: SL floor (drops <3% whipsaw stops)
+        self.assertEqual(g["max_risk_pct"], 0.0)        # SL cap off (a <=6% cap fails validation)
         self.assertEqual(g["ema_fast"], 9)
         self.assertEqual(g["ema_slow"], 15)
 

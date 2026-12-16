@@ -25,8 +25,10 @@ the user's Gap-Up Pullback strategy rules:
                   sides — penny stocks and thin large-caps are edge-free)
   Rule 7  SL: below the pullback swing low (min Low from the day after the gap
                   through the bounce day) with sl_buffer_pct buffer (0.02%)
-                  Optional v2 risk band: skip entries whose initial risk
-                  (entry -> SL) falls outside [min_risk_pct, max_risk_pct].
+                  v4 risk band: min_risk_pct=3.0 rejects entries whose stop
+                  sits <3% below entry (the whipsaw zone: 36% win, 49%
+                  stopped). max_risk_pct=0 (off) — a <=6% cap was tested and
+                  FAILS (worst-side netPF 4.23 -> 2.39).
   Rule 8  TRAIL: stop stays static while every candle closes above EMA9
   Rule 9  BREAK: any candle closing below EMA9 moves the SL to just below that
                   candle's low (same buffer); the trade exits when that SL is hit
@@ -39,6 +41,11 @@ v3 edge gates (validated on the v2 re-simulation, n=1,049 —
 GAP_BACKTEST_ANALYSIS.md section 8): gap day in {Mon,Wed} + wait<=4 +
 entry in INR [100,2000] lifts the WORST-SIDE net PF from 1.81 to 4.63,
 win rate 35.7% -> 57.6%, avg net +2.08% -> +6.44% (IS n85 / OOS n225).
+
+v4 SL floor (validated on the v3 report, n=337 — GAP_BACKTEST_ANALYSIS.md
+section 9): min_risk_pct=3.0 drops the <3% whipsaw stops and lifts the
+worst-side net PF 4.23 -> 4.92, win rate 54.4% -> 63.8%, avg net
++5.93% -> +7.33% (IS n69 / OOS n191, keeps 84% of trades).
 
 Zero-look-ahead guarantees:
   - EMA9/EMA15 are causal (ewm at bar t uses only bars <= t).
@@ -232,8 +239,8 @@ def backtest_single_symbol(
     touch_tol = float(g_cfg.get("ema_touch_tolerance_pct", 0.0)) / 100.0
     min_body = float(g_cfg.get("min_bounce_body_pct", 0.0))
     sl_buffer = float(g_cfg.get("sl_buffer_pct", 0.02))
-    min_risk = float(g_cfg.get("min_risk_pct", 0.0))
-    max_risk = float(g_cfg.get("max_risk_pct", 0.0))
+    min_risk = float(g_cfg.get("min_risk_pct", 3.0))  # v4: SL floor — drops the <3% whipsaw zone
+    max_risk = float(g_cfg.get("max_risk_pct", 0.0))  # v4: SL cap stays OFF (<=6% cap fails validation)
     min_entry = float(g_cfg.get("min_entry_price", 100.0))
     max_entry = float(g_cfg.get("max_entry_price", 2000.0))
 
