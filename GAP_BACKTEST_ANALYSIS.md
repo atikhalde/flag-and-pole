@@ -307,3 +307,66 @@ fix shipped: **MFE no longer counts the entry bar's High** (it printed before th
    **Gapped exits (count/%)** and **≥+10% kept x/y**; Telegram caption reports both —
    the report itself now answers "why wasn't the SL/ profit booked".
 3. `scripts/trade_audit.py` — permanent per-report invariant audit (re-run on every CSV).
+
+---
+
+# Update 4 — Holding-period study (5 / 15 / 30 / 50 / 60 sessions) — 2026-12-16
+
+**Question:** after the bounce-close entry, is the EMA9-trail engine (60-session
+cap) the best holding period, or does a shorter/longer fixed horizon do better?
+
+**What was added (this branch):**
+
+1. **Engine (`src/gap_backtester.py`) — horizon columns on every trade.**  Each
+   `GapPullbackTrade` now also records, for the SAME signal/entry:
+   - `fwd_ret_{5,15,30,50}d` — close-to-close return N sessions after the entry
+     close (the raw signal-horizon return; no stop, no trail),
+   - `capped_ret_{5,15,30,50,60}d` — the strategy itself with a forced time exit
+     at session N (swing-low SL + monotonic EMA9 trail stay enforced; a stop that
+     fires before N realizes the stop fill, otherwise the N-th close).
+   Columns are `None` when history ends before the horizon completes, so no
+   truncated windows bias the averages. These are exploratory marks: they do not
+   feed `compute_gap_summary` / the equity curves.
+2. **Strategy Lab (`src/strategy_lab.py`) — `holding_period_study()`.**  Scores
+   the current rules vs trail+hold caps (5/15/30/50/60d) vs fixed 5/15/30/50d
+   holds on ONE identical complete-window sample with one KPI recipe: win % on
+   net returns, net profit factor, avg/median net %, avg R, exposure days,
+   net %/day, both serial portfolio sims (10% fixed alloc, 1% risk-parity, net of
+   the round-trip cost) and the IS (`entry < 2025-01-01`) / OOS split, plus the
+   worst-side (min IS, OOS) netPF / avg net %. Selection is by worst-side netPF
+   (ties → shorter exposure).
+3. **Report (`src/pdf_report_gap.py`).**  The Stage-3B PDF gains a dedicated
+   **Holding-Period Study** page (page 2) with the verdict banner + 10-row table;
+   the Telegram caption gains a one-line "Holding period" summary; the JSON run
+   summary carries `horizon_study`.
+4. **Offline CLI (`scripts/horizon_study.py`).**  Re-runs the same comparison on
+   an engine CSV (`gap_pullback_trades_*.csv`) or a derived table.
+
+## How to read the result (and what to change)
+
+- **Fixed `hold N` rows** answer "if I just held N sessions from the entry close,
+  what does the signal pay?" — the pure holding-period signal curve.
+- **`Trail + N hold cap` rows** are the actionable instruction: exact same stop
+  and EMA9 trail as today, but a time exit at session N. If a shorter cap wins
+  the worst-side netPF, lower `gap_pullback.max_hold_days` to that N (it costs
+  nothing to implement — `max_hold_days` is already respected by the EOD/live
+  scanners through `_simulate_forward`).
+- **`Current rules`** is the reference (60-session cap).
+- A row only "wins" if its **worst-side netPF** (min of IS and OOS) beats the
+  current rules; otherwise keep the current rule. The study is printed with every
+  report so the answer refreshes with each new backtest (same IS/OOS discipline
+  as §8–10).
+
+## Reproduce
+
+```bash
+# after a Stage-3B CI/local run, the engine CSV carries the horizon columns:
+python scripts/horizon_study.py --csv output/backtest/gap_pullback_trades_5y_<date>.csv
+# or directly from the PDF-derived table (current-rules row only):
+python scripts/horizon_study.py --csv output/backtest/trades_5y_derived.csv
+```
+
+> Note: the attached 5y PDF (`gap_pullback_report_5y_2026-12-16.pdf`, v1 rules,
+> 3,375 trades) predates the horizon columns, so the fixed-horizon comparison
+> requires the next CI dispatch (`backtest_gap_scanner`) or a local run with the
+> new engine.

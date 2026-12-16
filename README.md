@@ -228,7 +228,12 @@ python -m src.run_backtest --period 2y --limit 500 --min-score 66
 
 # 4b. Run Stage-3B Gap-Up EMA Pullback Backtest & generate PDF Report
 #     (rules live in config/settings.yaml -> gap_pullback; no score gate)
+#     The report includes a Holding-Period Study page (EMA9 trail vs hold caps
+#     vs fixed 5/15/30/50-session holds, IS/OOS scored):
 python -m src.run_gap_backtest --period 2y --limit 500
+
+# 4b-ii. Re-run the holding-period study offline on any trades CSV:
+python scripts/horizon_study.py --csv output/backtest/gap_pullback_trades_5y_<date>.csv
 
 # 4c. Run Stage-3B Gap EOD scan locally (dry-run: no Telegram, no state writes)
 python -m src.run_gap_scan --force --dry-run

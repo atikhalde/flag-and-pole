@@ -33,9 +33,23 @@ from src.data_fetcher import fetch_daily_batch
 from src.gap_backtester import GapPullbackTrade, backtest_single_symbol, compute_gap_summary
 from src.market_hours import now_ist
 from src.pdf_report_gap import generate_gap_backtest_pdf
+from src.strategy_lab import holding_period_study
 from src.run_visibility import publish_abort
 from src.telegram_notifier import TelegramNotifier
 from src.universe import fetch_nse_universe
+
+
+def _horizon_caption(study: Dict[str, Any]) -> str:
+    """One-line Telegram summary of the holding-period study (best rule by worst-side netPF)."""
+    rows = {r.get("key"): r for r in (study.get("rows") or [])}
+    best = rows.get((study.get("best_overall") or {}).get("key"))
+    if not best:
+        return "n/a"
+    return (
+        f"{best['label']} (n={best['n']}, netPF {best['net_profit_factor']:.2f}, "
+        f"avg net {best['avg_net_pct']:+.2f}%)"
+    )
+
 
 logging.basicConfig(
     level=logging.INFO,
@@ -231,6 +245,14 @@ def run_gap_backtest(
     all_trades.sort(key=lambda tr: (tr.entry_date, tr.symbol), reverse=True)
     cost_pct = float(tp_cfg.get("round_trip_cost_pct", 0.25))
     summary = compute_gap_summary(all_trades, round_trip_cost_pct=cost_pct)
+    # Holding-period study (5/15/30/50d fixed marks + hold-capped trail variants)
+    horizon_study = holding_period_study(all_trades, cost_pct=cost_pct)
+    summary["horizon_study"] = horizon_study
+    if horizon_study.get("best_overall"):
+        logger.info(
+            "Holding-period study: %s",
+            horizon_study.get("verdict", ""),
+        )
 
     out_dir = REPO_ROOT / "output" / "backtest"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -308,7 +330,8 @@ def run_gap_backtest(
             f"• Profit Factor: <b>{summary['profit_factor']:.2f}</b> (Net <b>{summary['net_profit_factor']:.2f}</b>) | "
             f"Avg: <b>{summary['avg_return_pct']:+.2f}%</b> ({summary['avg_r_multiple']:+.2f}R)\n"
             f"• ₹1L Sim: <b>₹{summary['final_equity_1l']:,.0f}</b> (Net <b>₹{summary['net_final_equity_1l']:,.0f}</b> | "
-            f"Max DD {summary['max_drawdown_pct']:.1f}%)\n\n"
+            f"Max DD {summary['max_drawdown_pct']:.1f}%)\n"
+            f"• Holding period: <b>{_horizon_caption(horizon_study)}</b>\n\n"
             f"<i>Full PDF attached with Gap, Touch, Entry, SL, EMA9-Break & Exit dates for every trade.</i>"
         )
         notifier.send_document(pdf_path, caption)
@@ -335,7 +358,8 @@ def run_gap_backtest(
         "date_to": eff_end,
         "pdf_path": str(pdf_path),
         "csv_path": str(csv_path),
-        "summary": {k: v for k, v in summary.items() if k not in ("equity_curve", "by_month")},
+        "summary": {k: v for k, v in summary.items() if k not in ("equity_curve", "by_month", "horizon_study")},
+        "horizon_study": horizon_study,
     }
 
 
