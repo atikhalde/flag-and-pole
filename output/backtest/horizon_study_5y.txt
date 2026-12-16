@@ -62,8 +62,57 @@ hold 50d          54.4%      +5.05       45.6%   +12.82    +7.95
   trim = mean net % after dropping the top/bottom 1% of paired differences
 
 ================================================================================================================================================================
-5. FIXED-HORIZON RETURN BY WAIT / GAP / DOW (avg net % at 5/15/30/50d, n)
+5. SEGMENT CUTS — avg net % of fixed holds vs realized trail (n)
 ================================================================================================================================================================
 
+  by wait_days:
+  segment          n    trail   cap 5d  cap 15d  cap 30d  cap 50d  cap 60d  hold 5d hold 15d hold 30d hold 50d
+  wait 1          95    +12.0     +6.5    +12.5    +12.1    +12.0    +12.0     +6.8    +13.3    +12.7    +17.1
+  wait 2          69     +6.8     +4.1     +7.0     +6.9     +6.8     +6.8     +4.4     +8.2     +5.4    +14.8
+  wait 3          63     +6.8     +6.0     +7.6     +6.8     +6.8     +6.8     +5.9     +9.1    +11.5    +10.7
+  wait 4          45     +3.6     +2.6     +4.2     +3.6     +3.6     +3.6     +2.7     +5.5     +4.2     +5.6
+
+  by gap_open_pct:
+  segment          n    trail   cap 5d  cap 15d  cap 30d  cap 50d  cap 60d  hold 5d hold 15d hold 30d hold 50d
+  gap 5-6%       158     +8.9     +5.5     +9.0     +9.0     +8.9     +8.9     +5.7    +10.3    +10.5    +13.8
+  gap 6-7%        72     +7.9     +5.4     +9.6     +7.9     +7.9     +7.9     +5.4     +9.9     +7.6    +13.2
+  gap 7-8%        42     +5.5     +3.6     +5.5     +5.5     +5.5     +5.5     +3.7     +7.1     +6.7    +10.7
+
+  by touch_ema:
+  segment          n    trail   cap 5d  cap 15d  cap 30d  cap 50d  cap 60d  hold 5d hold 15d hold 30d hold 50d
+  EMA9/EMA15     272     +8.1     +5.1     +8.6     +8.1     +8.1     +8.1     +5.3     +9.7     +9.2    +13.1
+
   by risk_pct:
-  segment                 hold 5d         hold 15d         hold 30d         hold 50d
+  segment          n    trail   cap 5d  cap 15d  cap 30d  cap 50d  cap 60d  hold 5d hold 15d hold 30d hold 50d
+  risk 3-5%       96     +7.4     +4.0     +8.0     +7.4     +7.4     +7.4     +4.2    +10.0     +9.6    +13.3
+  risk 5-8%      109     +7.6     +4.7     +7.7     +7.7     +7.6     +7.6     +5.0     +8.3     +9.3    +13.0
+  risk 8-12%      34     +8.5     +6.8     +9.5     +8.5     +8.5     +8.5     +7.0     +9.8     +5.7    +11.9
+  risk 12-25%     33    +11.3     +8.1    +12.4    +11.3    +11.3    +11.3     +7.9    +13.6    +11.4    +14.5
+
+  by dow:
+  segment          n    trail   cap 5d  cap 15d  cap 30d  cap 50d  cap 60d  hold 5d hold 15d hold 30d hold 50d
+  Mon             43    +11.9     +7.6    +13.3    +11.9    +11.9    +11.9     +7.7    +15.3    +12.5    +16.6
+  Tue             34     +1.9     +2.1     +1.9     +1.9     +1.9     +1.9     +2.2     +1.6     +2.8     +0.7
+  Wed             42     +6.2     +3.8     +6.3     +6.3     +6.2     +6.2     +4.1     +6.8     +4.6     +9.6
+  Thu            106    +12.2     +7.2    +12.6    +12.3    +12.2    +12.2     +7.3    +13.9    +14.9    +18.6
+  Fri             46     +1.7     +1.9     +2.4     +1.7     +1.7     +1.7     +2.1     +4.2     +2.5    +10.3
+
+================================================================================================================================================================
+6. PAIRED ROBUSTNESS — hold cap vs current trail, same trade (net %)
+================================================================================================================================================================
+rule            n  mean diff   median   wins  losses   sign p          boot 95% CI  trail net   cap net
+cap 5d      272      -2.94    +0.00    102     109    0.680       [-4.18, -1.73]      +8.08     +5.14
+cap 15d      272      +0.51    +0.00     83      33    0.000       [-0.10, +1.05]      +8.08     +8.60
+cap 30d      272      +0.06    +0.00      4       0    0.125       [+0.01, +0.16]      +8.08     +8.15
+cap 50d      272      +0.00    +0.00      0       0    1.000       [+0.00, +0.00]      +8.08     +8.08
+cap 60d      272      +0.00    +0.00      0       0    1.000       [+0.00, +0.00]      +8.08     +8.08
+  diff = cap net % minus trail net % on the SAME trade; sign p = two-sided exact binomial
+  boot 95% CI = 2000-resample bootstrap of the mean paired difference
+
+  sensitivity — drop the top-1/3/5 single-trade gains to test tail dependence:
+  rule              full  drop top1  drop top3  drop top5
+cap 5d          -2.94      -2.95      -2.93      -2.94
+cap 15d          +0.51      +0.57      +0.41      +0.37
+cap 30d          +0.06      +0.06      +0.03      +0.03
+cap 50d          +0.00      +0.00      +0.00      +0.00
+cap 60d          +0.00      +0.00      +0.00      +0.00
