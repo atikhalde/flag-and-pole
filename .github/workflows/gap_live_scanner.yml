@@ -1,0 +1,108 @@
+name: Stage 3B - Gap-Pullback Intraday Live Monitor
+
+on:
+  schedule:
+    # NSE Live Market Hours (Mon-Fri, IST = UTC + 5:30). Same reliability
+    # mitigations as Stage-2: off the :00/:15/:30/:45 boundaries, catch-up
+    # semantics via full re-evaluation each tick, external scheduler should
+    # call workflow_dispatch for a reliable cadence (README "Scheduling
+    # reliability").
+    #
+    # 09:23 IST opening check (03:53 UTC)
+    - cron: '53 3 * * 1-5'
+    # 09:33 -> 14:53 IST (04:03 -> 09:23 UTC): every 10 min, offset 3 past
+    - cron: '3,13,23,33,43,53 4-9 * * 1-5'
+    # 15:39 IST post-close tick (10:09 UTC) — catches the final forming bar
+    - cron: '9 10 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nse-alert-scans
+  cancel-in-progress: false
+
+jobs:
+  gap-live-monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Report schedule lateness
+        run: |
+          echo "Triggered by: ${{ github.event_name }}"
+          echo "Scheduled event: ${{ github.event.schedule || 'n/a' }}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            {
+              echo "## ⏱ Scheduled run"
+              echo ""
+              echo "- Cron slot: \`${{ github.event.schedule }}\`"
+              echo "- Run created (UTC): \`$(date -u '+%Y-%m-%d %H:%M:%S')\`"
+              echo "- GitHub queues scheduled runs best-effort; lateness here is expected."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Stage-3B Gap Live Monitor
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN_2: ${{ secrets.TELEGRAM_BOT_TOKEN_2 }}
+          TELEGRAM_CHAT_ID_2: ${{ secrets.TELEGRAM_CHAT_ID_2 }}
+          TELEGRAM_BOT_TOKEN_3: ${{ secrets.TELEGRAM_BOT_TOKEN_3 }}
+          TELEGRAM_CHAT_ID_3: ${{ secrets.TELEGRAM_CHAT_ID_3 }}
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python -m src.run_gap_live_scan --force --summary-out output/gap_live_summary.json
+          else
+            python -m src.run_gap_live_scan --summary-out output/gap_live_summary.json
+          fi
+
+      - name: Commit alert ledger
+        if: always()
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p /tmp/gh_state_out
+          [ ! -f state/gap_daily_alerts.json ] || cp state/gap_daily_alerts.json /tmp/gh_state_out/gap_daily_alerts.json
+
+          for attempt in 1 2 3; do
+            git fetch origin "${{ github.ref_name }}"
+            git reset --hard "origin/${{ github.ref_name }}"
+            mkdir -p state
+            if [ -f /tmp/gh_state_out/gap_daily_alerts.json ]; then
+              python -m src.session_alert_ledger --merge-into state/gap_daily_alerts.json --from /tmp/gh_state_out/gap_daily_alerts.json
+            fi
+            git add -A state/
+            if git diff --staged --quiet; then
+              echo "No alert ledger changes to commit."
+              exit 0
+            fi
+            git commit -m "chore(gap-live): update gap alert ledger [skip ci]"
+            if git push origin "HEAD:${{ github.ref_name }}"; then
+              echo "Alert ledger synced on attempt $attempt."
+              exit 0
+            fi
+            echo "Push race detected on attempt $attempt; retrying..."
+            sleep 3
+          done
+          echo "Failed to push alert ledger after 3 attempts."
+          exit 1

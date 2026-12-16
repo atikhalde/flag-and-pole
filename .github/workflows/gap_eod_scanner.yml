@@ -1,0 +1,99 @@
+name: Stage 3B - Gap-Pullback Daily EOD Scanner
+
+on:
+  schedule:
+    # 15:53 IST (Mon-Fri) = 10:23 UTC — after the NSE close (15:30) and after
+    # Stage-1's 15:47 slot, so the settled 1d bar is final. Off the busy
+    # :00/:15/:30/:45 boundaries on purpose (see README "Scheduling reliability").
+    - cron: '23 10 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Serialize with Stage-1/2 so ledger & state commits never interleave.
+concurrency:
+  group: nse-alert-scans
+  cancel-in-progress: false
+
+jobs:
+  gap-eod-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Stage-3B Gap-Pullback EOD Scan
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN_2: ${{ secrets.TELEGRAM_BOT_TOKEN_2 }}
+          TELEGRAM_CHAT_ID_2: ${{ secrets.TELEGRAM_CHAT_ID_2 }}
+          TELEGRAM_BOT_TOKEN_3: ${{ secrets.TELEGRAM_BOT_TOKEN_3 }}
+          TELEGRAM_CHAT_ID_3: ${{ secrets.TELEGRAM_CHAT_ID_3 }}
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          mkdir -p output
+          SUMMARY="output/gap_scan_summary.json"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python -m src.run_gap_scan --force --summary-out "$SUMMARY"
+          else
+            python -m src.run_gap_scan --summary-out "$SUMMARY"
+          fi
+
+      - name: Commit gap watchlist, positions & alert ledger
+        # Runs even after a data-integrity abort (exit 1) so a partial-but-good
+        # state is preserved; the abort itself already turned the job red.
+        if: always()
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p /tmp/gh_state_out
+          for file in gap_candidates.json gap_positions.json gap_daily_alerts.json; do
+            [ ! -f "state/$file" ] || cp "state/$file" "/tmp/gh_state_out/$file"
+          done
+
+          for attempt in 1 2 3; do
+            git fetch origin "${{ github.ref_name }}"
+            git reset --hard "origin/${{ github.ref_name }}"
+            mkdir -p state
+            for file in gap_candidates.json gap_positions.json; do
+              if [ -f "/tmp/gh_state_out/$file" ]; then
+                cp "/tmp/gh_state_out/$file" "state/$file"
+              fi
+            done
+            if [ -f /tmp/gh_state_out/gap_daily_alerts.json ]; then
+              python -m src.session_alert_ledger --merge-into state/gap_daily_alerts.json --from /tmp/gh_state_out/gap_daily_alerts.json
+            fi
+            # `git add` exits 128 if a pathspec is missing; never fail on that.
+            git add -A state/
+            if git diff --staged --quiet; then
+              echo "No state changes to commit."
+              exit 0
+            fi
+            git commit -m "chore(gap-eod): update gap watchlist, positions & alert ledger [skip ci]"
+            if git push origin "HEAD:${{ github.ref_name }}"; then
+              echo "State synced cleanly on attempt $attempt."
+              exit 0
+            fi
+            echo "Push race detected on attempt $attempt; retrying with fresh remote state..."
+            sleep 3
+          done
+          echo "Failed to push state after 3 attempts."
+          exit 1

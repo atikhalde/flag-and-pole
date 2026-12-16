@@ -52,6 +52,8 @@ Upgraded to **V2.1 Core + Coil** using a strict In-Sample (`2022–2024`) → Bl
 | **Stage 2 (Live)** | `.github/workflows/live_scanner.yml` | **Every 10 mins**, 09:17–15:33 IST Mon–Fri | Runs live trigger checks on the EOD and current intraday watchlists (+ `config/custom_watchlist.txt`), and discovers new setups across the universe at most every 30 minutes on today's forming Daily candle (`1d` with automatic NaN-today repair) for **Gap-and-Go**, **Breakout Trigger**, **Spring Retest**, and **Tight Coil Watch**. |
 | **Stage 3 (Backtest)** | `.github/workflows/backtest_scanner.yml` | Manual (`workflow_dispatch`) | Runs zero-look-ahead V2.1 walk-forward historical backtest (`6mo`–`5y`, automatic +1y warmup + `^NSEI` + point-in-time `Breadth50` series) across NSE equities, logs every **Pole, Entry, Breakout, SL, TP1, TP2 & TP3 Date**, generates a multi-page **Executive PDF Report** (Gross + Net of 0.25% NSE costs), uploads artifacts, and sends the PDF to Telegram. |
 | **Stage 3B (Gap Backtest)** | `.github/workflows/backtest_gap_scanner.yml` | Manual (`workflow_dispatch`) | Runs the zero-look-ahead **Gap-Up EMA9/EMA15 Pullback** walk-forward backtest (`6mo`–`5y`, +120d warmup): daily candles that **gap in [5%, 8%] on Mon/Wed and close ≥+5%** (news/event proxy; blow-off gaps ≥8% and Tue/Thu/Fri gap days rejected) → wait ≤4 sessions for a **Low piercing BOTH EMA9 and EMA15** (deep pullback) → **strong green bounce candle closing above EMA9** at an entry price of **₹100–2,000** → **SL below the pullback swing low (−0.02%) inside a 3–25% risk band** (stops tighter than 3% are rejected as whipsaw — `min_risk_pct`; stops more than 25% below entry are structural outliers — `max_risk_pct`; tight caps ≤6/8/10% fail validation) → static trail while candles close above EMA9 → any **close below EMA9 re-anchors the SL below that candle (−0.02%)**. The v3 gates (DOW Mon/Wed, wait ≤4, entry ₹100–2k) validated on the v2 report (n=1,049): worst-side net PF 1.81 → **4.63**; the v4 SL floor validated on the v3 report (n=337): worst-side net PF 4.23 → **4.92**; the v5 tail ceiling validated on the v4 report (n=282): worst-side net PF 4.76 → **5.94** (see `GAP_BACKTEST_ANALYSIS.md` §8–10). Logs every **Gap, Touch, Bounce/Entry, SL, EMA9-Break & Exit Date**, generates the multi-page **Executive PDF Report** (Gross + Net of 0.25% NSE costs), uploads artifacts, and sends the PDF to Telegram. |
+| **Stage 3B (Gap EOD scan)** | `.github/workflows/gap_eod_scanner.yml` | **15:53 IST** Mon–Fri (+ manual run) | Runs the live **Gap-Up EMA Pullback** scan on today's settled candle: validates the fetch first (≥50% of symbols and universe breadth, else it aborts **before** any alert), discovers new **[5%, 8%] Mon/Wed gap days** (close ≥+5%, ₹100–2,000, engine-identical gates) into `state/gap_candidates.json`, evaluates the queue head for the **bounce entry** (touch ≤4 sessions after the gap, bounce candle closing above EMA9, SL below the pullback swing −0.02% inside the 3–25% band) into `state/gap_positions.json`, manages open positions (monotonic EMA9-break re-anchor, SL-first gap-through exits, 60-session time exit) and sends **Telegram** alerts for new watches, bounce entries and gap exits — deduped per day/symbol/gap via `state/gap_daily_alerts.json` — then commits the three gap state files. |
+| **Stage 3B (Gap Live monitor)** | `.github/workflows/gap_live_scanner.yml` | **Every 10 min**, 09:17–15:33 IST Mon–Fri (+ manual run) | Monitors open positions + candidate queue heads on today's forming candle: strict **stop-breach alerts** (gap-through stop hit at the open or intraday low, or an EMA9-break exit re-anchored to a higher stop) and **trail-move alerts** (the engine's monotonic ratchet: a close below EMA9 re-anchors the stop below that candle), plus **forming-bar bounce entries** for candidates — every alert deduped against the EOD scan so nothing is sent twice. No discovery (a gap needs the settled close) and no position removal (the EOD scan owns state); if more than half the monitored symbols fail the fetch it aborts without alerting. |
 
 ---
 
@@ -212,7 +214,7 @@ break all three workflows.
 pip install -r requirements.txt
 
 # 1. Run unit tests (V2.1 gates, Breadth50, Option A Daily-Close SL, multi-bot, dedup,
-#    data-integrity, PDF reports & the Stage-3B gap-up pullback engine)
+#    data-integrity, PDF reports, the Stage-3B gap-up pullback engine & gap scanner signals)
 python -m unittest discover -s tests -v
 
 # 2. Validate V2.1 Core + Coil on BOROLTD (pre-breakout 13 Nov + live breakout 16 Nov)
@@ -227,6 +229,12 @@ python -m src.run_backtest --period 2y --limit 500 --min-score 66
 # 4b. Run Stage-3B Gap-Up EMA Pullback Backtest & generate PDF Report
 #     (rules live in config/settings.yaml -> gap_pullback; no score gate)
 python -m src.run_gap_backtest --period 2y --limit 500
+
+# 4c. Run Stage-3B Gap EOD scan locally (dry-run: no Telegram, no state writes)
+python -m src.run_gap_scan --force --dry-run
+
+# 4d. Run Stage-3B Gap live monitor locally (dry-run)
+python -m src.run_gap_live_scan --force --dry-run
 
 # 5. Offline end-to-end dry run (no network needed) — drives Stage 1+2+3 with
 #    synthetic OHLCV and asserts 19 invariants. Useful in sandboxes/CI where
