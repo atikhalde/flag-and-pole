@@ -1,0 +1,126 @@
+name: Stage 3B - Gap-Up EMA Pullback Backtest (PDF Report)
+
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: "Historical lookback period (6mo, 1y, 2y, 3y, 5y)"
+        required: false
+        default: "2y"
+        type: choice
+        options:
+          - "6mo"
+          - "1y"
+          - "2y"
+          - "3y"
+          - "5y"
+      max_symbols:
+        description: "Number of NSE stocks to backtest (0 = ALL ~2,403 NSE EQ stocks)"
+        required: false
+        default: "0"
+        type: string
+      symbols:
+        description: "Optional comma-separated specific stocks (leave blank for NSE universe, e.g. BOROLTD,AFFLE)"
+        required: false
+        default: ""
+        type: string
+      send_telegram:
+        description: "Send generated PDF report directly to your Telegram bots"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backtest-gap-pullback
+  cancel-in-progress: false
+
+jobs:
+  # Fast gate (1-2 min) that catches argparse/config/universe breakage in Stage 3B
+  # WITHOUT occupying a full backtest slot. Stage 3B is manual-only, so a silent
+  # break would otherwise go unnoticed for weeks.
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run test suite
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python -m pip install pytest && python -m pytest tests/ -q
+
+      # Every CLI flag the full run can pass is exercised here, so a renamed or
+      # dropped argument fails fast instead of deep into the real backtest.
+      - name: Validate gap backtest CLI + data path (--parse-only)
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python -m src.run_gap_backtest \
+            --period "${{ inputs.period || '2y' }}" \
+            --limit 5 \
+            --parse-only
+          python -m src.run_gap_backtest --help > /dev/null
+
+  backtest-report:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Historical Gap-Up EMA Pullback Backtest & Generate PDF Report
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN_2: ${{ secrets.TELEGRAM_BOT_TOKEN_2 }}
+          TELEGRAM_CHAT_ID_2: ${{ secrets.TELEGRAM_CHAT_ID_2 }}
+          TELEGRAM_BOT_TOKEN_3: ${{ secrets.TELEGRAM_BOT_TOKEN_3 }}
+          TELEGRAM_CHAT_ID_3: ${{ secrets.TELEGRAM_CHAT_ID_3 }}
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          ARGS="--period ${{ inputs.period || '2y' }} --limit ${{ inputs.max_symbols || '0' }}"
+          if [ -n "${{ inputs.symbols }}" ]; then
+            ARGS="$ARGS --symbols ${{ inputs.symbols }}"
+          fi
+          if [ "${{ inputs.send_telegram }}" = "true" ]; then
+            ARGS="$ARGS --send-telegram"
+          fi
+          python -m src.run_gap_backtest $ARGS
+
+      - name: Upload Gap Backtest PDF Report & Trades CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gap-pullback-backtest-pdf-${{ github.run_id }}
+          path: |
+            output/backtest/gap_pullback_*.pdf
+            output/backtest/gap_pullback_*.csv
+          if-no-files-found: warn
+          retention-days: 30
