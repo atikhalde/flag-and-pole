@@ -376,7 +376,8 @@ def _render_trade_table_pages(
                 _short_date(t.sl_date),
                 _short_date(t.ema_break_date),
                 _short_date(t.exit_date),
-                f"{t.exit_price:.2f}",
+                f"{t.exit_price:.2f}"
+                + ("▼" if t.exit_price < t.final_sl_price - 1e-9 else ""),
                 res_lbl,
                 f"{t.return_pct:+.1f}%",
                 f"{t.max_gain_pct:+.1f}%",
@@ -420,8 +421,9 @@ def _render_trade_table_pages(
         fig.text(
             0.02,
             0.015,
-            "Note: Zero-look-ahead Stage-3B walk-forward simulation. Entry = bounce candle close (confirmed pre-close). "
-            "SL Date = intraday stop hit. Break Date = first close below EMA9 that re-anchored the trailing stop.",
+            "Note: zero-look-ahead walk-forward; entry = bounce close. SL Date = stop execution; "
+            "Break Date = first close < EMA9 (trail re-anchor). "
+            "▼ = stop GAPPED THROUGH — exit filled at the OPEN below the stop, not at the stop price.",
             fontsize=6.6,
             color=MUTED,
         )
