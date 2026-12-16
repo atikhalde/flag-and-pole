@@ -205,6 +205,20 @@ def aggregate_horizons(
         beating = sum(
             1 for r in closed if float(r[key]) > float(r.get("return_pct", 0.0))
         )
+        # Gross/net profit factor + avg R of the fixed-T exit (same cost model
+        # as the engine: flat round-trip per trade).
+        gains = float(arr[arr > 0].sum())
+        losses = float(-arr[arr < 0].sum())
+        pf_gross = round(gains / losses, 2) if losses > 0 else None
+        net = arr - 0.25
+        n_gains = float(net[net > 0].sum())
+        n_losses = float(-net[net < 0].sum())
+        pf_net = round(n_gains / n_losses, 2) if n_losses > 0 else None
+        r_vals = [
+            float(r[key]) / float(r["risk_pct"])
+            for r in closed
+            if float(r.get("risk_pct") or 0) > 0
+        ]
         out[str(T)] = {
             "n": len(vals),
             "censored": n_cens,
@@ -216,6 +230,9 @@ def aggregate_horizons(
             "pct_ge_4p5": round(float((arr >= 4.5).mean() * 100.0), 1),
             "pct_ge_10": round(float((arr >= 10.0).mean() * 100.0), 1),
             "pct_ge_18": round(float((arr >= 18.0).mean() * 100.0), 1),
+            "pf_gross": pf_gross,
+            "pf_net": pf_net,
+            "avg_r": round(float(np.mean(r_vals)), 2) if r_vals else None,
             "beat_actual_pct": round(beating / len(closed) * 100.0, 1) if closed else None,
         }
     return out
