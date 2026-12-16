@@ -490,7 +490,9 @@ def analyze(df: pd.DataFrame) -> str:
                     "min_netPF": round(min(ki["netPF"], ko["netPF"]), 2),
                     "min_net%": round(min(ki["net%"], ko["net%"]), 2),
                 })
-    g2 = pd.DataFrame(rows).sort_values(["min_netPF", "min_net%"], ascending=False)
+    g2 = pd.DataFrame(rows)
+    if not g2.empty:
+        g2 = g2.sort_values(["min_netPF", "min_net%"], ascending=False)
     add(g2.to_string(index=False) if not g2.empty else "  (no combos with n>=150/side)")
 
     # Year table for the top combo of 8d (or wait<=6&risk<6&BOTH fallback)

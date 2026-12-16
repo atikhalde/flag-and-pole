@@ -172,6 +172,8 @@ runner + PDF header). Risk band stays OFF (`0.0`), TP stays absent, trail/hold u
 
 ### 8e. Caveats
 
+(Original §8e caveats follow — all still apply to the v3 gates.)
+
 1. Multiple comparisons: 526 combos screened — trust the dense clusters + simple rules
    (F2, F8), not the single top cell.
 2. TP figures are lower-bound truncations; a real TP can only add wins, never remove them —
@@ -180,3 +182,54 @@ runner + PDF header). Risk band stays OFF (`0.0`), TP stays absent, trail/hold u
    bar-level re-simulation (CI dispatch).
 4. Leave-one-year-out: F1's IS collapses without 2024 (0.90) — same disease as baseline
    (1.13); no entry filter fixes a regime, it only concentrates the good ones.
+
+---
+
+# Update 2 — v3 report (2026-12-17): winners, small SL, big targets
+
+**Source:** `gap_pullback_report_5y_2026-12-17.pdf` — CI re-run with the v3 gates live.
+**n = 337, integrity 15/15** (`output/backtest/analysis_5y_v3.txt`), tool
+`scripts/winner_edge.py` → `output/backtest/winner_edge_v3.txt` (min-side 30).
+
+## 9. Did the v3 gates hold? Yes — and the winner anatomy
+
+| | n | win% | netPF | avg net% |
+|---|---|---|---|---|
+| v2 baseline | 1,049 | 38.6 | 1.89 | +2.37 |
+| **v3 (this report)** | **337** | **58.8** | **4.93** | **+6.67** |
+| IS / OOS | 90 / 247 | 54.4 / 60.3 | 4.23 / 5.21 | +5.93 / +6.95 |
+
+**All 198 winning trades:** avg **+14.5%**, median +11.25%, p75 **+20.7%**, p90 **+30.6%**,
+max +102.9%. Winners ≥10% = 55% of wins and **86% of gross profit**. R-multiples:
+winners avg **2.70R** vs losers −0.80R. hold ≥12d → 97.7% win; trail lag ≥3 → 77.9% win.
+Top winners cluster on wait 1–3, Wed, gap 5–7%, holds 20–43d.
+
+### 9a. Small SL (max 5–6%) — tested, and rejected as a cap
+
+| SL rule | worst netPF | worst win% | verdict |
+|---|---|---|---|
+| SL ≤ 6% cap | 2.39 ↓ | 34.9 ↓ | **FAILS** — cuts the good risk 3–6% trades (OOS netPF 7.9–10.1) |
+| SL ≤ 5% cap | 2.06 ↓ | 30.3 ↓ | FAILS |
+| **floor: reject SL < 3%** | **4.92 ↑** | **63.8 ↑** | **ADOPTED (v4)** — the real whipsaw zone is SL<3% (win 36%, 49% stopped, avg 0.93R) |
+
+`min_risk_pct: 3.0` (A10 = current gates + floor): IS n69 netPF 4.92 win 63.8% net +7.33% |
+OOS n191 netPF 5.72 win 63.9% net +8.07% → worst side **4.92 / 63.8% / +7.33** vs baseline
+4.23 / 54.4 / +5.93; keeps 84% of trades. (Evidence for the rejected ≤6% cap:
+`max_risk_pct` stays `0.0` = off.)
+
+### 9b. Big targets — no TP, confirmed again
+
+TP overlay: @10 → minPF 1.94, @20 → 3.17, @30 → 3.86 — **all below the 4.23 no-TP floor**
+(lower-bound truncation). The EMA9 trail already delivers the big targets (winner
+p75 +20.7% / p90 +30.6%, 55 winners ≥20%).
+
+### 9c. Win-rate / regime notes
+
+- Best statable win-rate lift = the SL floor above (floor 54.4% → 63.8%).
+- `price ₹500–2k` (min netPF 5.26) is the **only** candidate still profitable excluding
+  2024Q2+2026Q2 (netPF 1.85 vs baseline 0.78) — kept as evidence, not implemented
+  (cuts volume to 29%).
+- 2025 survives nothing (win 17.3%, netPF 0.37); regime guard remains future work.
+- Implementation: `min_risk_pct 0.0 → 3.0` (config + engine default), runner meta/log/caption,
+  PDF header label (+risk≥3%, width re-verified 0.939/0.948), README §row, tests
+  (scenario rebuild for the 3% floor, gate-isolation overrides, config assertions).
