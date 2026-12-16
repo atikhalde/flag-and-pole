@@ -10,7 +10,7 @@ on:
     #
     # 09:23 IST opening check (03:53 UTC)
     - cron: '53 3 * * 1-5'
-    # 09:33 -> 14:53 IST (04:03 -> 09:23 UTC): every 10 min, offset 3 past
+    # 09:33 -> 15:23 IST (04:03 -> 09:53 UTC): every 10 min, offset 3 past
     - cron: '3,13,23,33,43,53 4-9 * * 1-5'
     # 15:39 IST post-close tick (10:09 UTC) — catches the final forming bar
     - cron: '9 10 * * 1-5'
