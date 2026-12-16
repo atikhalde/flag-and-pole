@@ -115,6 +115,27 @@ trade_plan:
   round_trip_cost_pct: 0.25       # Realistic NSE STT + brokerage + slippage benchmark for backtest reports
   round_to_nse_tick: true         # Round Entry / SL / TP levels cleanly to ₹0.05 NSE tick size
 
+# =============================================================================
+# Stage 3B — Gap-Up EMA9/EMA15 Pullback Backtest Strategy (Pure Daily TF)
+# Zero-look-ahead rules: gap-up open >= 5% AND close >= +5% (news/event proxy) ->
+# wait <= 10 sessions for Low to touch EMA9/EMA15 -> strong green bounce candle
+# closing above EMA9 -> ENTRY at that candle's close -> SL below pullback swing
+# low (-0.02%) -> static trail while candles close above EMA9 -> any close below
+# EMA9 re-anchors SL below that candle (-0.02%) -> exit when the SL is hit.
+# =============================================================================
+gap_pullback:
+  min_gap_pct: 5.0                # Rule 2: Gap-day Open > PrevClose * 1.05
+  min_close_gain_pct: 5.0         # Rule 3: Gap-day Close > PrevClose * 1.05 (same session)
+  max_wait_days: 10               # Rule 4: max sessions after gap day for the EMA9/EMA15 touch
+  ema_fast: 9                     # Rules 5/8/9: bounce must close above this EMA
+  ema_slow: 15                    # Rule 4: secondary pullback target EMA
+  ema_touch_tolerance_pct: 0.0    # Low must reach EMA * (1 + tol/100); 0 = exact touch or pierce
+  min_bounce_body_pct: 0.0        # Rule 5: min green body (Close - Open) / Open * 100
+  sl_buffer_pct: 0.02             # Rules 7 & 9: LITERAL 0.02% buffer below swing low / breaking candle
+  min_history_bars: 40            # Min daily candles before a gap day can signal
+  ema_warmup_bars: 20             # First N bars skipped so EMA9/EMA15 values are settled
+  max_hold_days: 60               # Time exit if the trade is still open (overridable via CLI)
+
 intraday_discovery:
   interval_minutes: 30             # Full-universe forming-candle scan, subject to workflow cadence
 

@@ -44,13 +44,14 @@ Upgraded to **V2.1 Core + Coil** using a strict In-Sample (`2022–2024`) → Bl
 
 ---
 
-## Architecture: Three-Stage GitHub Actions Workflow
+## Architecture: GitHub Actions Workflows (Stages 1, 2, 3 & 3B)
 
 | Stage | Workflow | Schedule (IST) | What It Does |
 |---|---|---|---|
 | **Stage 1 (EOD)** | `.github/workflows/eod_scanner.yml` | **15:47 IST** Mon–Fri (+ manual run) | Checks NIFTY 50 regime + computes live **NSE Breadth50** across all **~2,403 NSE EQ stocks** (`15mo` Daily OHLCV, 0 extra API calls), saves V2.1 Grade A/A+ setups to `state/coiled_candidates.json`, commits state, and sends **Telegram annotated chart alerts** for brand-new setups. |
 | **Stage 2 (Live)** | `.github/workflows/live_scanner.yml` | **Every 10 mins**, 09:17–15:33 IST Mon–Fri | Runs live trigger checks on the EOD and current intraday watchlists (+ `config/custom_watchlist.txt`), and discovers new setups across the universe at most every 30 minutes on today's forming Daily candle (`1d` with automatic NaN-today repair) for **Gap-and-Go**, **Breakout Trigger**, **Spring Retest**, and **Tight Coil Watch**. |
 | **Stage 3 (Backtest)** | `.github/workflows/backtest_scanner.yml` | Manual (`workflow_dispatch`) | Runs zero-look-ahead V2.1 walk-forward historical backtest (`6mo`–`5y`, automatic +1y warmup + `^NSEI` + point-in-time `Breadth50` series) across NSE equities, logs every **Pole, Entry, Breakout, SL, TP1, TP2 & TP3 Date**, generates a multi-page **Executive PDF Report** (Gross + Net of 0.25% NSE costs), uploads artifacts, and sends the PDF to Telegram. |
+| **Stage 3B (Gap Backtest)** | `.github/workflows/backtest_gap_scanner.yml` | Manual (`workflow_dispatch`) | Runs the zero-look-ahead **Gap-Up EMA9/EMA15 Pullback** walk-forward backtest (`6mo`–`5y`, +120d warmup): daily candles that **gap ≥5% and close ≥+5%** (news/event proxy) → wait ≤10 sessions for a **Low touch of EMA9/EMA15** → **strong green bounce candle closing above EMA9** → entry at that close → **SL below the pullback swing low (−0.02%)** → static trail while candles close above EMA9 → any **close below EMA9 re-anchors the SL below that candle (−0.02%)**. Logs every **Gap, Touch, Bounce/Entry, SL, EMA9-Break & Exit Date**, generates the multi-page **Executive PDF Report** (Gross + Net of 0.25% NSE costs), uploads artifacts, and sends the PDF to Telegram. |
 
 ---
 
@@ -199,7 +200,7 @@ break all three workflows.
    - **Bot #1 (Primary):** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`
    - **Bot #2 (Optional Broadcast):** `TELEGRAM_BOT_TOKEN_2`, `TELEGRAM_CHAT_ID_2`
    - **Bot #3 (Optional Broadcast):** `TELEGRAM_BOT_TOKEN_3`, `TELEGRAM_CHAT_ID_3`
-   - All three stages (Stage 1 EOD, Stage 2 Live, Stage 3 Backtest PDF) deliver to every configured bot. Bot #3 can be added independently of Bot #2, and if `TELEGRAM_BOT_TOKEN_3` is omitted the primary bot token is used for chat #3.
+   - All three stages (Stage 1 EOD, Stage 2 Live, Stage 3 Backtest PDF) deliver to every configured bot, and Stage 3B (Gap-Up EMA Pullback Backtest PDF) uses the same bot set. Bot #3 can be added independently of Bot #2, and if `TELEGRAM_BOT_TOKEN_3` is omitted the primary bot token is used for chat #3.
 2. Go to **Settings → Actions → General → Workflow permissions** → enable **Read and write permissions**.
 3. Run **Stage 1 - NSE Daily EOD Flag Scanner** once from the **Actions** tab to seed `state/coiled_candidates.json`.
 
@@ -210,7 +211,8 @@ break all three workflows.
 ```bash
 pip install -r requirements.txt
 
-# 1. Run unit tests (54/54 covering all V2.1 gates, Breadth50, Option A Daily-Close SL, multi-bot, dedup, data-integrity & PDF)
+# 1. Run unit tests (V2.1 gates, Breadth50, Option A Daily-Close SL, multi-bot, dedup,
+#    data-integrity, PDF reports & the Stage-3B gap-up pullback engine)
 python -m unittest discover -s tests -v
 
 # 2. Validate V2.1 Core + Coil on BOROLTD (pre-breakout 13 Nov + live breakout 16 Nov)
@@ -221,6 +223,10 @@ python -m src.run_eod_scan --force --limit 200 --dry-run
 
 # 4. Run Stage-3 Historical Backtest & generate PDF Report (default min-score 66 = V2.1 Grade A & A+)
 python -m src.run_backtest --period 2y --limit 500 --min-score 66
+
+# 4b. Run Stage-3B Gap-Up EMA Pullback Backtest & generate PDF Report
+#     (rules live in config/settings.yaml -> gap_pullback; no score gate)
+python -m src.run_gap_backtest --period 2y --limit 500
 
 # 5. Offline end-to-end dry run (no network needed) — drives Stage 1+2+3 with
 #    synthetic OHLCV and asserts 19 invariants. Useful in sandboxes/CI where
