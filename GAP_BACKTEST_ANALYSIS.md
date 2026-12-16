@@ -95,3 +95,81 @@ netPF 1.04, n<150): **risk 2–6%** → IS 1.82 / OOS 2.03, n=688. Exposed as th
 python scripts/analyze_gap_report.py --pdf gap_pullback_report_5y.pdf \
     --save-csv output/backtest/trades_5y_derived.csv > output/backtest/analysis_5y.txt
 ```
+
+---
+
+# Update — v2 re-simulation report (2026-12-2) & edge search
+
+**Source:** `gap_pullback_report_5y_2026-12-2.pdf` — the CI re-run with the PR #11 gates live.
+**n = 1,049 trades** (v1 was 3,375 → gates removed 69% of trades), integrity **15/15 PASS**
+(`output/backtest/analysis_5y_v2.txt`). Combination search: `scripts/edge_search.py` →
+`output/backtest/edge_search_v2.txt` (526 eligible entry combos, n≥80/side, scored IS vs OOS,
+ranked by robustness / accuracy / return / balanced-rank).
+
+## 7. Did the v2 gates hold? Yes
+
+| | IS netPF | OOS netPF | win | avg net% |
+|---|---|---|---|---|
+| v1 baseline (old report) | 1.31 | 1.00 | 38.6% → | +0.46% |
+| **v2 (this report)** | **1.81** | **1.95** | **38.6%** | **+2.37%** |
+
+The predicted uplift materialized on real re-simulation (predicted IS 1.81 — actual 1.81).
+
+## 8. The edge (best entry × SL × TP × trail × hold)
+
+### 8a. Best combination (F1 — tops all four rankings: robustness, accuracy, return, balanced)
+
+**DOW ∈ {Mon, Wed} (gap day) × wait ≤ 4 sessions × entry price ₹100–2,000:**
+
+| | n | win% | netPF | avg net% |
+|---|---|---|---|---|
+| IS | 85 | **57.6** | **4.63** | **+6.44** |
+| OOS | 225 | **60.4** | **5.30** | **+7.24** |
+| worst side | — | **57.6** (vs 35.7) | **4.63** (vs 1.81) | **+6.44** (vs +2.08) |
+
+- Dense cluster, not a lucky cell: every neighboring variant (wait≤5, price≥100, gap<7,
+  notTueFri…) scores minPF 2.5–4.5; top-15 of *all four* ranking schemes.
+- **Honesty — leg decomposition:** Wed is the only DOW good on *both* sides alone
+  (IS 2.13 n48 / OOS 4.31 n318); Mon is IS-only-good (OOS 0.50). F1's IS leans on Mon+2024
+  (drop 2024 → IS 0.90), OOS leans on Wed+2026. The structural signal is "**Tue/Thu/Fri gap
+  days are weak on both sides**" — Mon+Wed = stop trading the three bad days.
+- **Q2-dependence:** the whole strategy lives on 2024Q2+2026Q2 (baseline excl. both → PF 0.68).
+  F1 excl. both → 0.85 full / IS 1.68 — helps, does not immunize. **2025 survives no filter**
+  (F1 still PF 0.39 in 2025) → regime guard remains future work (needs live OHLCV).
+
+### 8b. Finalist ladder (worst-side netPF / win% / net%)
+
+| # | Combo | minPF | minWin | minNet% | n (IS/OOS) |
+|---|---|---|---|---|---|
+| F1 | **Mon+Wed × wait≤4 × ₹100–2k** | **4.63** | **57.6** | **+6.44** | 85/225 |
+| F4 | Mon+Wed × wait≤5 × ₹100–2k | 4.42 | 49.5 | +6.30 | 109/264 |
+| F2 | **Mon+Wed solo (one rule!)** | 3.03 | 42.7 | +4.36 | 178/426 |
+| F7 | gap 5–5.5% solo | 2.51 | 35.5 | +3.84 | 138/179 |
+| F8 | **SL risk 4–8% solo** | 1.90 | 35.4 | +2.15 | 161/298 |
+| — | v2 baseline | 1.81 | 35.7 | +2.08 | 420/629 |
+
+### 8c. Per-question verdicts
+
+- **Entry:** fill stays = bounce close (unchanged). Additive edge = DOW gate (Mon+Wed),
+  wait ≤ 4–5, price band ₹100–2,000; tight-gap (5–5.5%) is the strongest gap sub-band.
+- **SL:** keep swing-low − 0.02%. Turn ON the risk band **4–8%** (entry→SL distance):
+  both-side improvement (1.90/2.61), <4% = whipsaw zone, >8% = dead. The knob exists,
+  `min_risk_pct: 4.0 / max_risk_pct: 8.0`.
+- **TP: none.** Every take-profit hurts — TP@5 → minPF 0.52, @10 → 0.89, @20 → 1.35,
+  all below the 1.89 no-TP baseline (truncation lower-bound). Winners: p50 +8.9%,
+  p75 +19.1%, p90 +29.9%, max +128.8% → **let them run**.
+- **Trail:** keep static EMA9 trail. lag≥5 sessions → minPF 7.39 (win 65.7/76.6%);
+  lag 2 is the only losing lag bucket (0.63/0.79).
+- **Holding days:** money is made ≥12d (win 90–100%); hold ≤7d = the loss zone
+  (win 0–7%) — an *outcome*, not a filter: never time-exit early, keep `max_hold_days: 60`.
+
+### 8d. Caveats
+
+1. Multiple comparisons: 526 combos screened — trust the dense clusters + simple rules
+   (F2, F8), not the single top cell.
+2. TP figures are lower-bound truncations; a real TP can only add wins, never remove them —
+   but even the optimistic bound never reaches the no-TP baseline.
+3. EMA period variants (e.g. EMA5/20) are **not testable** from the realized log — needs
+   bar-level re-simulation (CI dispatch).
+4. Leave-one-year-out: F1's IS collapses without 2024 (0.90) — same disease as baseline
+   (1.13); no entry filter fixes a regime, it only concentrates the good ones.
