@@ -1,0 +1,214 @@
+==================================================================================================================================
+STAGE 3B WINNER / SMALL-SL / BIG-TARGET EDGE SEARCH (IS=2022-24 / OOS=2025-26)
+==================================================================================================================================
+source: output/backtest/trades_5y_v3_derived.csv  n=337  cost=0.25%  min-side=30
+baseline: IS n90 win 54.4% netPF 4.23 net 5.93% | OOS n247 win 60.3% netPF 5.21 net 6.95% | minPF 4.23 minW 54.4 minN 5.93
+
+### 1. Every winning trade — anatomy
+  winners 198/337 (58.8%)  sum=2871%  avg=14.50%  median=11.25%
+  winner percentiles: p10=1.2  p25=5.2  p50=11.2  p75=20.7  p90=30.6  max=102.9
+  big winners: >=10%: 108 (55% of wins, sum 2470%) | >=20%: 55 | >=30%: 23
+  R-multiple (ret / initial risk): winners avg 2.70R med 1.90R | losers avg -0.80R | all avg 1.26R
+  losers: n=139 sum=-538% avg=-3.87% worst=-27.0%  (SL-hit share 39%)
+
+  Winners by feature (share of all winners, and win-rate of the segment):
+  feature                  n_seg  wins   win%  avg_win%     sum%
+  wait=1                     106    81  76.4%     15.8    1174
+  wait=2-3                   156    83  53.2%     14.1     867
+  wait=4-5                    74    34  45.9%     12.3     296
+  risk<5 (SL<=5%)            152    76  50.0%     14.2     861
+  risk 5-6 (SL<=6%)           46    31  67.4%     15.1     416
+  risk>=6                    139    91  65.5%     14.6    1057
+  gap 5-6                    179   110  61.5%     14.9    1364
+  gap 6-8                    158    88  55.7%     14.0     970
+  dow=Wed                    215   149  69.3%     14.8    1935
+  dow=Mon                    122    49  40.2%     13.7     398
+  price 100-500              239   142  59.4%     13.3    1505
+  price 500-2k                98    56  57.1%     17.5     828
+  hold>=12                   177   173  97.7%     16.4    2829
+  hold<12                    160    25  15.6%      1.5    -496
+  trail_lag>=3               104    81  77.9%     16.0    1206
+  trail_lag<3                233   117  50.2%     13.5    1127
+
+  Top-15 winners by return:
+      symbol entry_date  gap_pct  wait_days  risk_pct  r_mult  ret_pct  hold_days dow        outcome
+  INDOTECH 2026-04-02      7.3          1  4.468850    23.0    102.9         32 Wed EMA_BREAK_EXIT
+      DSSL 2026-04-02      5.2          1  5.364246    12.4     66.4         43 Wed EMA_BREAK_EXIT
+    APOLLO 2026-04-02      6.0          1  3.946634    12.5     49.3         31 Wed EMA_BREAK_EXIT
+  LLOYDSME 2024-11-27      7.6          2  1.711313    26.1     44.6         39 Mon EMA_BREAK_EXIT
+      PGEL 2024-06-05      6.2          2 10.508173     4.2     43.6         28 Mon EMA_BREAK_EXIT
+   GUJTHEM 2026-04-06      5.8          3  9.851443     4.2     41.4         29 Wed EMA_BREAK_EXIT
+     EPACK 2024-06-07      6.5          4 10.566572     3.7     39.4         23 Mon EMA_BREAK_EXIT
+       RCF 2024-06-07      5.1          4 13.920363     2.7     37.9         31 Mon EMA_BREAK_EXIT
+KALYANIFRG 2026-08-17      6.1          3  3.406475    11.1     37.6         18 Wed EMA_BREAK_EXIT
+KRISHNADEF 2024-06-05      7.0          2 12.091578     2.9     35.5         21 Mon EMA_BREAK_EXIT
+  RACLGEAR 2026-02-02      5.5          3  2.898837    11.9     34.6         20 Wed EMA_BREAK_EXIT
+   PRAJIND 2024-06-06      5.0          3  9.723520     3.5     34.1         27 Mon EMA_BREAK_EXIT
+VENUSPIPES 2026-04-02      5.7          1  4.564147     7.5     34.0         28 Wed EMA_BREAK_EXIT
+SIMPLEXINF 2026-04-06      6.5          3 12.426384     2.7     33.4         24 Wed EMA_BREAK_EXIT
+JAICORPLTD 2024-06-06      5.0          3 12.234133     2.7     32.8         27 Mon EMA_BREAK_EXIT
+
+### 2. Single-dimension IS/OOS detail — small-SL focus
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  risk 1-2 (SL<=2%)                                       6  33.3  6.63   7.03   10   0.0  0.00  -2.17  0.00   0.0  -2.17
+  risk 2-3                                                8  37.5  1.15   0.22   29  51.7  3.26   3.34  1.15  37.5   0.22
+  risk 3-4                                               10  40.0  2.32   2.55   36  55.6  4.57   5.94  2.32  40.0   2.55
+  risk 4-5                                                7  14.3  0.80  -0.54   44  70.5 10.27  10.69  0.80  14.3  -0.54
+  risk 5-6                                               10  50.0  3.70   4.12   36  72.2  9.87  10.08  3.70  50.0   4.12
+  risk 6-8                                                9  44.4  0.74  -0.65   57  64.9  5.36   7.28  0.74  44.4  -0.65
+  risk 8+                                                38  78.9  7.42  11.44   35  57.1  2.85   5.10  2.85  57.1   5.10
+  AGG: risk <5 (SL<=5%)                                  33  30.3  2.06   1.92  119  55.5  5.34   6.38  2.06  30.3   1.92
+  AGG: risk <6 (SL<=6%)                                  43  34.9  2.39   2.43  155  59.4  6.19   7.24  2.39  34.9   2.43
+  AGG: risk 3-6                                          27  37.0  2.18   2.33  116  66.4  7.91   9.03  2.18  37.0   2.33
+  AGG: risk 4-6                                          17  35.3  2.09   2.20   80  71.2 10.09  10.42  2.09  35.3   2.20
+  AGG: risk 2-6                                          35  37.1  1.99   1.85  145  63.4  6.89   7.89  1.99  37.1   1.85
+  AGG: risk <=5 & >=3                                    17  29.4  1.57   1.28   80  63.7  7.18   8.55  1.57  29.4   1.28
+  -- wait / gap / dow / price
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  wait=1                                                 18  44.4  1.19   0.60   88  83.0 20.92  12.91  1.19  44.4   0.60
+  wait<=3                                                65  56.9  3.96   6.08  197  64.5  6.23   8.02  3.96  56.9   6.08
+  wait<=4                                                85  57.6  4.63   6.44  229  59.8  5.16   7.07  4.63  57.6   6.44
+  wait 2-3                                               47  61.7  6.09   8.18  109  49.5  2.81   4.07  2.81  49.5   4.07
+  wait 3-4                                               43  60.5  7.12   7.24   97  55.7  4.12   5.53  4.12  55.7   5.53
+  gap 5-5.5                                              25  60.0  4.50   7.46   75  69.3  7.78   9.59  4.50  60.0   7.46
+  gap 5-6                                                45  51.1  3.56   5.09  134  64.9  6.39   8.13  3.56  51.1   5.09
+  gap 6-8                                                45  57.8  5.03   6.76  113  54.9  4.05   5.54  4.05  54.9   5.54
+  dow=Wed                                                21  47.6  4.35   4.48  194  71.6  8.05   9.21  4.35  47.6   4.48
+  dow=Mon                                                69  56.5  4.21   6.37   53  18.9  0.54  -1.35  0.54  18.9  -1.35
+  price 100-500                                          56  51.8  2.97   4.44  183  61.7  5.18   6.54  2.97  51.8   4.44
+  price 500-2k                                           34  58.8  8.34   8.38   64  56.2  5.26   8.11  5.26  56.2   8.11
+  price>=100 & <=2k                                      90  54.4  4.23   5.93  247  60.3  5.21   6.95  4.23  54.4   5.93
+
+### 3. Entry-combo grid (gap x wait x SL-risk x dow x price), n>=30/side
+  eligible combos: 92
+
+  3a. Top 20 by worst-side netPF:
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  gap=5-7 wait=any risk=any dow=any price=500-2k         30  60.0  9.43   8.09   51  58.8  5.82   7.94  5.82  58.8   7.94
+  gap=any wait=any risk=any dow=any price=500-2k         34  58.8  8.34   8.38   64  56.2  5.26   8.11  5.26  56.2   8.11
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=any            32  75.0  5.07   8.77   54  68.5  4.99   7.74  4.99  68.5   7.74
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=100-2k         32  75.0  5.07   8.77   54  68.5  4.99   7.74  4.99  68.5   7.74
+  gap=any wait=<=4 risk=any dow=any price=500-2k         32  62.5  9.38   9.04   58  55.2  4.97   7.99  4.97  55.2   7.99
+  gap=6-8 wait=<=3 risk=any dow=any price=100-2k         35  57.1  5.01   7.15   91  60.4  4.73   6.57  4.73  57.1   6.57
+  gap=6-8 wait=<=3 risk=any dow=any price=any            35  57.1  5.01   7.15   91  60.4  4.73   6.57  4.73  57.1   6.57
+  gap=any wait=<=4 risk=any dow=any price=100-2k         85  57.6  4.63   6.44  229  59.8  5.16   7.07  4.63  57.6   6.44
+  gap=any wait=<=4 risk=any dow=any price=any            85  57.6  4.63   6.44  229  59.8  5.16   7.07  4.63  57.6   6.44
+  gap=5-7 wait=any risk=>=6 dow=any price=any            42  71.4  5.94   9.42   79  65.8  4.57   6.83  4.57  65.8   6.83
+  gap=5-7 wait=any risk=>=6 dow=any price=100-2k         42  71.4  5.94   9.42   79  65.8  4.57   6.83  4.57  65.8   6.83
+  gap=any wait=<=3 risk=>=6 dow=any price=any            36  75.0  4.99   8.71   63  65.1  4.41   7.32  4.41  65.1   7.32
+  gap=any wait=<=3 risk=>=6 dow=any price=100-2k         36  75.0  4.99   8.71   63  65.1  4.41   7.32  4.41  65.1   7.32
+  gap=any wait=any risk=any dow=any price=100-2k         90  54.4  4.23   5.93  247  60.3  5.21   6.95  4.23  54.4   5.93
+  gap=any wait=any risk=any dow=any price=any            90  54.4  4.23   5.93  247  60.3  5.21   6.95  4.23  54.4   5.93
+  gap=5-7 wait=<=4 risk=any dow=any price=any            70  55.7  4.17   5.92  194  61.9  5.57   7.39  4.17  55.7   5.92
+  gap=5-7 wait=<=4 risk=any dow=any price=100-2k         70  55.7  4.17   5.92  194  61.9  5.57   7.39  4.17  55.7   5.92
+  gap=6-8 wait=<=4 risk=any dow=any price=any            42  61.9  5.82   7.49  106  55.7  4.15   5.77  4.15  55.7   5.77
+  gap=6-8 wait=<=4 risk=any dow=any price=100-2k         42  61.9  5.82   7.49  106  55.7  4.15   5.77  4.15  55.7   5.77
+  gap=5-7 wait=<=4 risk=>=6 dow=any price=100-2k         39  76.9  6.65  10.37   66  63.6  4.11   6.71  4.11  63.6   6.71
+
+  3b. Top 15 by worst-side WIN RATE among minPF>=2.0:
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=any            32  75.0  5.07   8.77   54  68.5  4.99   7.74  4.99  68.5   7.74
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=100-2k         32  75.0  5.07   8.77   54  68.5  4.99   7.74  4.99  68.5   7.74
+  gap=any wait=any risk=>=6 dow=any price=100-500        31  67.7  3.81   6.87   69  66.7  5.34   7.52  3.81  66.7   6.87
+  gap=5-7 wait=any risk=>=6 dow=any price=any            42  71.4  5.94   9.42   79  65.8  4.57   6.83  4.57  65.8   6.83
+  gap=5-7 wait=any risk=>=6 dow=any price=100-2k         42  71.4  5.94   9.42   79  65.8  4.57   6.83  4.57  65.8   6.83
+  gap=any wait=<=3 risk=>=6 dow=any price=any            36  75.0  4.99   8.71   63  65.1  4.41   7.32  4.41  65.1   7.32
+  gap=any wait=<=3 risk=>=6 dow=any price=100-2k         36  75.0  4.99   8.71   63  65.1  4.41   7.32  4.41  65.1   7.32
+  gap=5-7 wait=<=4 risk=>=6 dow=any price=any            39  76.9  6.65  10.37   66  63.6  4.11   6.71  4.11  63.6   6.71
+  gap=5-7 wait=<=4 risk=>=6 dow=any price=100-2k         39  76.9  6.65  10.37   66  63.6  4.11   6.71  4.11  63.6   6.71
+  gap=any wait=any risk=>=6 dow=any price=100-2k         47  72.3  5.78   9.12   92  62.0  4.10   6.45  4.10  62.0   6.45
+  gap=any wait=any risk=>=6 dow=any price=any            47  72.3  5.78   9.12   92  62.0  4.10   6.45  4.10  62.0   6.45
+  gap=any wait=<=4 risk=>=6 dow=any price=any            44  77.3  6.38   9.94   78  60.3  3.82   6.43  3.82  60.3   6.43
+  gap=any wait=<=4 risk=>=6 dow=any price=100-2k         44  77.3  6.38   9.94   78  60.3  3.82   6.43  3.82  60.3   6.43
+  gap=5-7 wait=any risk=any dow=any price=500-2k         30  60.0  9.43   8.09   51  58.8  5.82   7.94  5.82  58.8   7.94
+  gap=any wait=<=4 risk=any dow=any price=100-2k         85  57.6  4.63   6.44  229  59.8  5.16   7.07  4.63  57.6   6.44
+
+  3c. Top 15 by worst-side NET AVG% among minPF>=2.0:
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  gap=any wait=any risk=any dow=any price=500-2k         34  58.8  8.34   8.38   64  56.2  5.26   8.11  5.26  56.2   8.11
+  gap=any wait=<=4 risk=any dow=any price=500-2k         32  62.5  9.38   9.04   58  55.2  4.97   7.99  4.97  55.2   7.99
+  gap=5-7 wait=any risk=any dow=any price=500-2k         30  60.0  9.43   8.09   51  58.8  5.82   7.94  5.82  58.8   7.94
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=any            32  75.0  5.07   8.77   54  68.5  4.99   7.74  4.99  68.5   7.74
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=100-2k         32  75.0  5.07   8.77   54  68.5  4.99   7.74  4.99  68.5   7.74
+  gap=any wait=<=3 risk=>=6 dow=any price=100-2k         36  75.0  4.99   8.71   63  65.1  4.41   7.32  4.41  65.1   7.32
+  gap=any wait=<=3 risk=>=6 dow=any price=any            36  75.0  4.99   8.71   63  65.1  4.41   7.32  4.41  65.1   7.32
+  gap=any wait=any risk=>=6 dow=any price=100-500        31  67.7  3.81   6.87   69  66.7  5.34   7.52  3.81  66.7   6.87
+  gap=5-7 wait=any risk=>=6 dow=any price=any            42  71.4  5.94   9.42   79  65.8  4.57   6.83  4.57  65.8   6.83
+  gap=5-7 wait=any risk=>=6 dow=any price=100-2k         42  71.4  5.94   9.42   79  65.8  4.57   6.83  4.57  65.8   6.83
+  gap=5-7 wait=<=4 risk=>=6 dow=any price=any            39  76.9  6.65  10.37   66  63.6  4.11   6.71  4.11  63.6   6.71
+  gap=5-7 wait=<=4 risk=>=6 dow=any price=100-2k         39  76.9  6.65  10.37   66  63.6  4.11   6.71  4.11  63.6   6.71
+  gap=6-8 wait=<=3 risk=any dow=any price=100-2k         35  57.1  5.01   7.15   91  60.4  4.73   6.57  4.73  57.1   6.57
+  gap=6-8 wait=<=3 risk=any dow=any price=any            35  57.1  5.01   7.15   91  60.4  4.73   6.57  4.73  57.1   6.57
+  gap=any wait=any risk=>=6 dow=any price=100-2k         47  72.3  5.78   9.12   92  62.0  4.10   6.45  4.10  62.0   6.45
+
+  3d. Top 15 by BALANCED rank (rank-sum minPF+minWin+minNet%):
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=any            32  75.0  5.07   8.77   54  68.5  4.99   7.74  4.99  68.5   7.74
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=100-2k         32  75.0  5.07   8.77   54  68.5  4.99   7.74  4.99  68.5   7.74
+  gap=5-7 wait=any risk=any dow=any price=500-2k         30  60.0  9.43   8.09   51  58.8  5.82   7.94  5.82  58.8   7.94
+  gap=5-7 wait=any risk=>=6 dow=any price=any            42  71.4  5.94   9.42   79  65.8  4.57   6.83  4.57  65.8   6.83
+  gap=5-7 wait=any risk=>=6 dow=any price=100-2k         42  71.4  5.94   9.42   79  65.8  4.57   6.83  4.57  65.8   6.83
+  gap=any wait=<=3 risk=>=6 dow=any price=any            36  75.0  4.99   8.71   63  65.1  4.41   7.32  4.41  65.1   7.32
+  gap=any wait=<=3 risk=>=6 dow=any price=100-2k         36  75.0  4.99   8.71   63  65.1  4.41   7.32  4.41  65.1   7.32
+  gap=any wait=any risk=any dow=any price=500-2k         34  58.8  8.34   8.38   64  56.2  5.26   8.11  5.26  56.2   8.11
+  gap=6-8 wait=<=3 risk=any dow=any price=any            35  57.1  5.01   7.15   91  60.4  4.73   6.57  4.73  57.1   6.57
+  gap=6-8 wait=<=3 risk=any dow=any price=100-2k         35  57.1  5.01   7.15   91  60.4  4.73   6.57  4.73  57.1   6.57
+  gap=5-7 wait=<=4 risk=>=6 dow=any price=any            39  76.9  6.65  10.37   66  63.6  4.11   6.71  4.11  63.6   6.71
+  gap=5-7 wait=<=4 risk=>=6 dow=any price=100-2k         39  76.9  6.65  10.37   66  63.6  4.11   6.71  4.11  63.6   6.71
+  gap=any wait=<=4 risk=any dow=any price=500-2k         32  62.5  9.38   9.04   58  55.2  4.97   7.99  4.97  55.2   7.99
+  gap=any wait=<=4 risk=any dow=any price=any            85  57.6  4.63   6.44  229  59.8  5.16   7.07  4.63  57.6   6.44
+  gap=any wait=<=4 risk=any dow=any price=100-2k         85  57.6  4.63   6.44  229  59.8  5.16   7.07  4.63  57.6   6.44
+
+### 4. TP overlay (ret capped at TP — LOWER BOUND), TPs=[10.0, 15.0, 20.0, 25.0, 30.0]
+      TP  ISwin   ISPF  ISnet%  OOSwin  OOSPF  OOSnet%  minPF   minW  minN%
+      10   54.4   1.94    1.72    60.3   2.73     2.85   1.94   54.4   1.72
+      15   54.4   2.64    3.00    60.3   3.58     4.25   2.64   54.4   3.00
+      20   54.4   3.17    3.98    60.3   4.19     5.27   3.17   54.4   3.98
+      25   54.4   3.54    4.66    60.3   4.58     5.91   3.54   54.4   4.66
+      30   54.4   3.86    5.25    60.3   4.81     6.28   3.86   54.4   5.25
+
+  4b. Top-8 balanced combos x TP (minPF/minWin/minNet%):
+  combo                                                             TP10              TP15              TP20              TP25              TP30
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=any            2.24/68.5/  2.7   3.13/68.5/  4.6   3.85/68.5/  6.1   4.30/68.5/  6.9   4.68/68.5/  7.4
+  gap=5-7 wait=<=3 risk=>=6 dow=any price=100-2k         2.24/68.5/  2.7   3.13/68.5/  4.6   3.85/68.5/  6.1   4.30/68.5/  6.9   4.68/68.5/  7.4
+  gap=5-7 wait=any risk=any dow=any price=500-2k         2.86/58.8/  3.1   3.72/58.8/  4.5   4.36/58.8/  5.5   4.84/58.8/  6.3   5.19/58.8/  6.9
+  gap=5-7 wait=any risk=>=6 dow=any price=any            2.53/65.8/  2.9   3.35/65.8/  4.5   3.90/65.8/  5.5   4.23/65.8/  6.2   4.45/65.8/  6.6
+  gap=5-7 wait=any risk=>=6 dow=any price=100-2k         2.53/65.8/  2.9   3.35/65.8/  4.5   3.90/65.8/  5.5   4.23/65.8/  6.2   4.45/65.8/  6.6
+  gap=any wait=<=3 risk=>=6 dow=any price=any            2.24/65.1/  2.7   3.09/65.1/  4.5   3.68/65.1/  5.8   4.03/65.1/  6.5   4.27/65.1/  7.0
+  gap=any wait=<=3 risk=>=6 dow=any price=100-2k         2.24/65.1/  2.7   3.09/65.1/  4.5   3.68/65.1/  5.8   4.03/65.1/  6.5   4.27/65.1/  7.0
+  gap=any wait=any risk=any dow=any price=500-2k         2.27/56.2/  2.4   2.97/56.2/  3.7   3.49/56.2/  4.7   3.90/56.2/  5.5   4.22/56.2/  6.1
+
+### 5. Robustness of balanced winner [gap=5-7 wait=<=3 risk=>=6 dow=any price=any] (n=86)
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  year 2022                                               5  40.0  0.44  -5.21    0   nan   nan    nan  0.44  40.0  -5.21
+  year 2023                                               3  33.3  1.62   1.98    0   nan   nan    nan  1.62  33.3   1.98
+  year 2024                                              24  87.5 24.95  12.53    0   nan   nan    nan 24.95  87.5  12.53
+  year 2025                                               0   nan   nan    nan   13  23.1  0.33  -3.70   nan   nan    nan
+  year 2026                                               0   nan   nan    nan   41  82.9 15.04  11.37   nan   nan    nan
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  baseline year 2022                                     22  31.8  0.52  -1.81    0   nan   nan    nan  0.52  31.8  -1.81
+  baseline year 2023                                      9  44.4  2.42   2.76    0   nan   nan    nan  2.42  44.4   2.76
+  baseline year 2024                                     59  64.4  9.59   9.29    0   nan   nan    nan  9.59  64.4   9.29
+  baseline year 2025                                      0   nan   nan    nan   75  17.3  0.37  -2.29   nan   nan    nan
+  baseline year 2026                                      0   nan   nan    nan  172  79.1 14.98  10.97   nan   nan    nan
+
+  leave-one-year-out:
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  winner minus 2022                                      27  81.5 14.84  11.35   54  68.5  4.99   7.74  4.99  68.5   7.74
+  winner minus 2023                                      29  79.3  5.63   9.47   54  68.5  4.99   7.74  4.99  68.5   7.74
+  winner minus 2024                                       8  37.5  0.64  -2.51   54  68.5  4.99   7.74  0.64  37.5  -2.51
+  winner minus 2025                                      32  75.0  5.07   8.77   41  82.9 15.04  11.37  5.07  75.0   8.77
+  winner minus 2026                                      32  75.0  5.07   8.77   13  23.1  0.33  -3.70  0.33  23.1  -3.70
+
+  excluding 2024Q2+2026Q2 (mega-rally quarters):
+  combo                                                 ISn  ISw%  ISPF ISnet%   On   Ow%   OPF  Onet% minPF  minW  minN%
+  winner excl Q2s                                        13  53.8  0.81  -0.96   18  22.2  0.24  -4.19  0.24  22.2  -4.19
+  baseline excl Q2s                                      55  40.0  1.53   1.37  100  17.0  0.48  -1.88  0.48  17.0  -1.88
+
+  winner year table:
+       seg    n   win%  netPF    net%   sl%  avgR
+      2022    5  40.0%   0.44  -5.21%    0% -0.18
+      2023    3  33.3%   1.62   1.98%    0%  0.47
+      2024   24  87.5%  24.95  12.53%    0%  1.00
+      2025   13  23.1%   0.33  -3.70%   23% -0.40
+      2026   41  82.9%  15.04  11.37%    0%  1.57

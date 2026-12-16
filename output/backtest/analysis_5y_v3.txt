@@ -1,0 +1,204 @@
+[saved derived trade table -> output/backtest/trades_5y_v3_derived.csv]
+====================================================================================================
+STAGE 3B GAP-UP EMA PULLBACK — DEEP BACKTEST ANALYSIS
+====================================================================================================
+
+### 0. Trade-log integrity (every rule re-checked)
+  [PASS] gap_pct >= 5
+  [PASS] wait_days in [1..14] (Rule 4 = 10 sessions + NSE-holiday slack)
+  [PASS] touch >= gap
+  [PASS] entry >= touch
+  [PASS] exit >= entry
+  [PASS] sl <= swing_low
+  [PASS] sl < entry
+  [PASS] sl_date >= entry (when set)
+  [PASS] break_date >= entry (when set)
+  [PASS] hold_days <= 65 (Rule 9 = 60 sessions + NSE-holiday slack)
+  [PASS] outcome domain
+  [PASS] SL_HIT implies negative ret
+  [PASS] OPEN implies ret == mark-to-market
+  [PASS] no duplicate symbol+entry_date
+  [PASS] one live trade per symbol (exit <= next entry)
+
+### 1. Overall performance
+  n=337  win=58.8%  PF=5.34 (net 4.93)  avg=6.92% (net 6.67%)  median=1.9%  hold=13.8d  SL-hit=16.0%
+  total gross edge: 2333.3% of sum-of-returns (serial, not compounded)
+
+### 1a. IS (2022-24) vs OOS (2025-26)
+       seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+ IS(22-24)  90  54.4 4.60   4.23  6.18  5.93   0.6  555.9  11.7 14.4
+OOS(25-26) 247  60.3 5.64   5.21  7.20  6.95   3.7 1777.4  14.6 16.6
+
+### 1b. By entry year
+ seg   n  win%    PF  netPF  avg%  net%  med%   sum%  hold  sl%
+2022  22  31.8  0.57   0.52 -1.56 -1.81 -2.25  -34.3   7.0 22.7
+2023   9  44.4  2.66   2.42  3.01  2.76 -0.50   27.1  11.4  0.0
+2024  59  64.4 10.63   9.59  9.54  9.29  2.80  563.1  13.5 13.6
+2025  75  17.3  0.40   0.37 -2.04 -2.29 -3.10 -153.3   6.7 36.0
+2026 172  79.1 16.35  14.98 11.22 10.97  8.50 1930.7  18.0  8.1
+
+### 2. Outcome anatomy
+  SL_HIT          n=   54 (16.0%)  avg= -3.47%  med= -3.10%  win= 0.0%  hold= 2.6d  sum=   -187.4%
+  EMA_BREAK_EXIT  n=  282 (83.7%)  avg= +8.94%  med= +5.80%  win=70.2%  hold=16.0d  sum=   2520.7%
+  OPEN            n=    1 ( 0.3%)  avg= +0.00%  med= +0.00%  win= 0.0%  hold= 0.0d  sum=      0.0%
+
+  SL-hit speed (days from entry to stop):
+
+### SL-hit by hold day
+seg  n  win%  PF  netPF  avg%  net%  med%  sum%  hold   sl%
+  1 21   0.0 0.0    0.0 -3.26 -3.51  -2.9 -68.4   1.0 100.0
+  2 19   0.0 0.0    0.0 -3.18 -3.43  -3.1 -60.5   2.0 100.0
+3-4  6   0.0 0.0    0.0 -5.55 -5.80  -4.6 -33.3   3.3 100.0
+5-9  8   0.0 0.0    0.0 -3.15 -3.40  -2.7 -25.2   7.5 100.0
+
+  Initial risk at entry (entry -> swing-low SL):
+
+### Initial risk bands
+seg  n  win%   PF  netPF  avg%  net%  med%  sum%  hold  sl%
+1-2 16  12.5 1.95   1.70  1.53  1.28 -1.55  24.5   6.5 62.5
+2-3 37  48.6 3.16   2.81  2.92  2.67 -0.50 107.9  10.5 40.5
+3-4 46  52.2 4.41   4.02  5.45  5.20  0.20 250.9  12.2 28.3
+4-6 97  64.9 8.62   7.92  9.23  8.98  7.10 894.9  15.2 11.3
+6-8 66  62.1 4.84   4.49  6.45  6.20  3.60 425.7  15.2  3.0
+ 8+ 73  68.5 4.99   4.73  8.65  8.40  5.20 631.2  15.3  1.4
+
+  Trail lag: sessions from EMA9-break candle to final SL hit (EMA_BREAK_EXIT):
+
+### trail lag
+seg   n  win%    PF  netPF  avg%  net%  med%   sum%  hold  sl%
+  1 156  61.5  5.49   5.06  6.82  6.57  1.90 1063.7  13.5  0.0
+  2  36  58.3  3.25   3.06  5.33  5.08  5.75  192.0  13.6  0.0
+3-4  32  93.8 40.51  37.64 12.10 11.85  7.85  387.2  18.3  0.0
+ 5+  58  87.9 49.23  44.27 15.13 14.88 12.50  877.8  23.0  0.0
+
+### 3a. By gap size %
+seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+5-6 179  61.5 5.97   5.52  7.62  7.37   4.8 1363.6  15.1 15.1
+6-8 157  55.4 4.64   4.27  6.09  5.84   0.8  956.6  12.3 17.2
+
+### 3b. By wait (gap -> entry sessions)
+seg   n  win%    PF  netPF  avg%  net%  med%   sum%  hold  sl%
+  1 106  76.4 11.80  10.97 11.07 10.82  8.60 1173.6  17.7 11.3
+2-3 156  53.2  3.87   3.58  5.56  5.31  0.65  867.4  12.4 19.2
+4-5  74  45.9  3.40   3.08  4.00  3.75 -0.55  296.0  11.2 16.2
+
+### 3c. By EMA touched
+ seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+BOTH 337  58.8 5.34   4.93  6.92  6.67   1.9 2333.3  13.8 16.0
+
+### 3d. By gap day of week
+seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+Mon 122  40.2 2.46   2.26  3.27  3.02 -1.25  398.4  10.1 23.0
+Wed 215  69.3 8.30   7.68  9.00  8.75  7.10 1934.9  15.9 12.1
+
+### 3e. By entry price
+    seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+100-500 239  59.4 4.88   4.51  6.30  6.05  1.80 1504.8  13.4 17.2
+ 500-2k  98  57.1 6.52   6.01  8.45  8.20  2.95  828.5  14.7 13.3
+
+### 3f. By hold days
+  seg   n  win%      PF   netPF  avg%  net%  med%   sum%  hold  sl%
+  1-2  51   0.0    0.00    0.00 -3.34 -3.59 -3.10 -170.1   1.6 78.4
+  3-4  33   0.0    0.00    0.00 -5.22 -5.47 -4.20 -172.2   3.5 18.2
+  5-7  27  14.8    0.08    0.07 -2.99 -3.24 -2.50  -80.6   6.1 11.1
+ 8-11  48  43.8    0.30    0.23 -1.51 -1.76 -0.95  -72.6   9.6 10.4
+12-19  72  95.8  201.97  156.13  8.65  8.40  7.25  623.0  15.5  0.0
+  20+ 105  99.0 1839.17 1504.14 21.01 20.76 19.40 2205.8  25.8  0.0
+
+### 4. Symbol concentration
+  Worst 10 symbols by summed return:
+            n  sum_ret  wins
+symbol                      
+AUSOMENT    1    -27.0   0.0
+OLECTRA     1    -17.7   0.0
+SUPRIYA     1    -16.2   0.0
+IPRINGLTD   1    -16.1   0.0
+MIRZAINT    1    -14.7   0.0
+ONEGLOBAL   1    -14.3   0.0
+MASKINVEST  2    -13.8   0.0
+PNCINFRA    1     -9.4   0.0
+BSHSL       2     -9.2   0.0
+KRISHIVAL   1     -8.7   0.0
+  Best 10 symbols by summed return:
+            n  sum_ret  wins
+symbol                      
+KRISHNADEF  1     35.5   1.0
+RCF         1     37.9   1.0
+EPACK       1     39.4   1.0
+GUJTHEM     1     41.4   1.0
+LLOYDSME    1     44.6   1.0
+APOLLO      1     49.3   1.0
+PGEL        2     53.0   1.0
+DSSL        1     66.4   1.0
+KALYANIFRG  2     68.1   1.0
+INDOTECH    1    102.9   1.0
+  symbols traded: 304 | top-20 worst share of total losses: -213% of net 2333%
+
+### 5. Regime stability (rolling 250-trade PF by entry order)
+  windows: 2 | windows with PF<1.0: 0 (0%)
+  first PF<1 window: - | last: -
+  quarterly PF:
+   seg   n  win%     PF  netPF  avg%  net%  med%   sum%  hold  sl%
+2022Q1   7  14.3   0.10   0.10 -6.67 -6.92 -3.80  -46.7   6.1 14.3
+2022Q2   6  33.3   1.45   1.32  1.08  0.83 -2.85    6.5   5.5 33.3
+2022Q4   5  80.0 190.00  51.43  3.78  3.53  1.20   18.9  14.2  0.0
+2024Q1   6  16.7   0.57   0.53 -1.47 -1.72 -2.80   -8.8   6.3 33.3
+2024Q2  35  77.1  22.51  20.29 13.34 13.09  6.80  466.8  15.6  8.6
+2024Q3  11  45.5   3.74   3.15  2.54  2.29 -0.40   27.9   9.4 27.3
+2024Q4   7  71.4  13.87  12.61 11.03 10.78  4.70   77.2  15.3  0.0
+2025Q1  31  12.9   0.14   0.13 -3.84 -4.09 -3.80 -118.9   5.0 45.2
+2025Q2  27  29.6   1.35   1.22  0.80  0.55 -1.40   21.5   9.9 29.6
+2025Q3  10  10.0   0.02   0.01 -2.90 -3.15 -2.40  -29.0   5.0 30.0
+2025Q4   7   0.0   0.00   0.00 -3.84 -4.09 -3.60  -26.9   4.1 28.6
+2026Q1   8  25.0   2.28   2.06  2.56  2.31 -1.45   20.5   8.0 25.0
+2026Q2 147  89.8  47.20  42.56 13.20 12.95 10.40 1940.3  20.0  4.1
+2026Q3   6  16.7   2.07   1.92  3.23  2.98 -2.40   19.4   7.0 50.0
+2026Q4  11   9.1   0.00   0.00 -4.50 -4.75 -2.40  -49.5   4.4 27.3
+
+### 6. Candidate signal filters scored on IS and OOS separately
+  (a filter 'holds' only if it improves net avg% or netPF on BOTH sides with n>=80/side)
+                       filter  IS_n  IS_net%  IS_netPF  OOS_n  OOS_net%  OOS_netPF verdict
+                     baseline    90     5.93      4.23    247      6.95       5.21   fails
+                    gap 6-12%    45     6.76      5.03    113      5.54       4.05    thin
+                     gap 5-8%    90     5.93      4.23    247      6.95       5.21   fails
+                     gap >=6%    45     6.76      5.03    113      5.54       4.05    thin
+                     wait 1-4    85     6.44      4.63    229      7.07       5.16   HOLDS
+                     wait 1-6    90     5.93      4.23    247      6.95       5.21   fails
+                    wait 3-10    48     6.19      5.56    115      5.51       4.32    thin
+touch EMA9-ish (EMA9 or BOTH)    90     5.93      4.23    247      6.95       5.21   fails
+              touch BOTH only    90     5.93      4.23    247      6.95       5.21   fails
+                    risk 1-4%    24     2.90      2.80     75      3.85       3.32    thin
+                  risk 0.5-6%    43     2.43      2.39    155      7.24       6.19    thin
+                    risk >=1%    88     6.09      4.29    247      6.95       5.21   fails
+                     risk <6%    43     2.43      2.39    155      7.24       6.19    thin
+                  price >=100    90     5.93      4.23    247      6.95       5.21   fails
+              gap dow not Mon    21     4.48      4.35    194      9.21       8.05    thin
+
+### 7. Filter combinations (grid) — top by OOS net avg% with n>=150/side
+
+### 8. Focused confirmation
+
+  8a. Per-wait-value (each session after the gap):
+ wait   n  win%    PF  avg%  IS_n  IS_netPF  OOS_n  OOS_netPF
+    1 106  76.4 11.80 11.07    18      1.19     88      20.92
+    2  68  36.8  1.99  2.77    24      6.40     44       0.66
+    3  88  65.9  7.12  7.71    23      5.70     65       6.87
+    4  52  42.3  3.11  3.92    20      9.90     32       1.44
+    5  22  54.5  4.48  4.19     4      0.00     18       6.18
+
+  8b. Touch type IS/OOS detail:
+touch   n  IS_net%  IS_netPF  OOS_net%  OOS_netPF
+ BOTH 337     5.93      4.23      6.95       5.21
+ EMA9   0     0.00      0.00      0.00       0.00
+EMA15   0     0.00      0.00      0.00       0.00
+
+  8c. Gap day-of-week IS/OOS detail:
+dow   n  IS_net%  IS_netPF  OOS_net%  OOS_netPF
+Mon 122     6.37      4.21     -1.35       0.54
+Tue   0     0.00      0.00      0.00       0.00
+Wed 215     4.48      4.35      9.21       8.05
+Thu   0     0.00      0.00      0.00       0.00
+Fri   0     0.00      0.00      0.00       0.00
+
+  8d. Deep-touch x wait x risk x gap grid (touch = BOTH only), n>=150/side:
+  (no combos with n>=150/side)
