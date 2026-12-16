@@ -72,7 +72,7 @@ def _gates(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "min_entry": float(g.get("min_entry_price", 100.0)),
         "max_entry": float(g.get("max_entry_price", 2000.0)),
         "warmup": max(1, int(g.get("ema_warmup_bars", 20))),
-        "hold_cap": int(g.get("max_hold_days", 60)),
+        "hold_cap": int(g.get("max_hold_days", 15)),
         "fast": int(g.get("ema_fast", 9)),
         "slow": int(g.get("ema_slow", 15)),
         "allowed_dows": allowed,

@@ -370,3 +370,88 @@ python scripts/horizon_study.py --csv output/backtest/trades_5y_derived.csv
 > 3,375 trades) predates the horizon columns, so the fixed-horizon comparison
 > requires the next CI dispatch (`backtest_gap_scanner`) or a local run with the
 > new engine.
+
+---
+
+# Update 5 — v6: 15-session hold cap adopted (real-data horizon study)
+
+**Question answered:** after the bounce-close entry, is the 60-session hold cap
+of the EMA9-trail engine still the best holding rule on the **v5-gated** trade
+set (not the v1 log the old "don't lower 60" note came from)?
+
+**Data.** The push-triggered `horizon_study.yml` workflow ran the full-NSE 5y
+v5 backtest on the GitHub runner (market data is not reachable from the dev
+sandbox). Result committed to the branch as
+`output/backtest/horizon_study_5y.txt`:
+
+- source `gap_pullback_trades_5y_*.csv`: **n=280** trades, **272** with a
+  complete 50-session window (`complete_sample=True`), cost 0.25%, IS/OOS
+  split 2025-01-01 (IS n=73, OOS n=199).
+
+## Headline table (one identical sample, net of 0.25%)
+
+| rule | n | win% | netPF | avgNet% | medNet% | hold | net%/d | IS PF | OOS PF | minPF | min% |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Current — EMA9 trail (60d cap) | 272 | 63.2 | 6.31 | +8.08 | +4.97 | 13.9 | +0.581 | 5.47 | 6.64 | 5.47 | +7.11 |
+| **Trail + 15d hold cap** | 272 | 63.6 | **6.67** | **+8.60** | +5.07 | **10.7** | **+0.804** | **5.80** | **7.01** | **5.80** | **+7.63** |
+| Trail + 30d hold cap | 272 | 63.2 | 6.35 | +8.15 | +4.97 | 13.8 | +0.591 | 5.47 | 6.70 | 5.47 | +7.11 |
+| Trail + 5d hold cap | 272 | 71.0 | 5.55 | +5.14 | +5.46 | 4.50 | +1.142 | 5.60 | 5.53 | 5.53 | +5.02 |
+| Fixed 15d hold (no stop) | 272 | 74.6 | 6.90 | +9.72 | +7.90 | 15.0 | +0.648 | 4.34 | 8.40 | 4.34 | +7.56 |
+| Fixed 50d hold (no stop) | 272 | 72.4 | 5.85 | +13.14 | +11.54 | 50.0 | +0.263 | 2.62 | 8.86 | 2.62 | +7.91 |
+
+- **15d cap wins both sides**: netPF +0.36, IS 5.47→5.80, OOS 6.64→7.01,
+  avg net +8.08%→+8.60%, capital efficiency net%/day +0.581→+0.804, and
+  average exposure 13.9→10.7 sessions.
+- 30d/50d/60d caps are near-identical (the 30d cap only changes 4 trades);
+  a 5d cap is clearly worse on net (−2.94%/trade vs trail).
+- Fixed 15d has the single best netPF (6.90) but **fails the worst-side test**
+  (IS PF 4.34) — a stop-free hold gives back the stop's downside protection;
+  the actionable instruction is the **trail + 15d cap**, not the bare hold.
+
+## Paired robustness — cap 15d vs trail, SAME trade (section 6 of the study)
+
+| n | mean diff | median | better | worse | sign p | boot 95% CI | drop top1 | drop top3 | drop top5 |
+|---|---|---|---|---|---|---|---|---|---|
+| 272 | +0.51% | 0.00 | 83 | 33 | **<0.001** | [−0.10, +1.05] | +0.57 | +0.41 | +0.37 |
+
+- The sign test is unambiguous: on the trades where the 15d cap changes the
+  outcome, **83 improve vs 33 worsen**. The mean gain is modest (+0.51%/trade)
+  because large winners are trimmed at day 15, but the distribution shape
+  (median diff 0, more small wins, fewer give-backs) is what lifts the PF.
+- Tail-robust: dropping the top 1/3/5 winners keeps the cap ahead
+  (+0.57/+0.41/+0.37), so the advantage is not one lucky trade.
+- Honest caveat: the bootstrapped 95% CI of the mean paired diff is
+  [−0.10, +1.05] — it grazes zero — so the *mean* gain is small and noisy;
+  the more reliable evidence is the sign test (p<0.001), the IS/OOS gate
+  (5.80 vs 5.47 / 7.01 vs 6.64) and the tail-clipping sensitivity above.
+- Per-year (section 3): cap 15d better in 3 of 5 years (2022 −0.2% vs −0.3%,
+  2024 +11.2 vs +10.4, 2026 +13.8 vs +13.0), slightly worse in 2023
+  (+2.2 vs +2.7, n=6) and 2025 (−3.0 vs −2.8) — no year breaks the rule.
+- The 2025 regime remains the weak year for every rule (win 14%, avg −2.8%)
+  — the cap does not repair a bad regime, it improves trade management.
+
+## What shipped (v6)
+
+- `config/settings.yaml`: `gap_pullback.max_hold_days: 60 → 15` (with the
+  validation note; the old "do NOT lower 60" comment came from the v1 log
+  before the v2–v5 gates and is replaced).
+- `src/gap_backtester.py`: Rule 10 docstring; `max_hold_days` default 15 when
+  the config key is absent.
+- `src/gap_scanner.py`: hold-cap default 15 (`_gates["hold_cap"]`), so the
+  EOD and intraday scanners exit at the same 15-session cap as the backtest;
+  the entry caption now reads "cap 15 sessions".
+- `src/run_gap_backtest.py`: `meta["max_hold_days"]`, caption "Rules (v6)" +
+  "cap 15d"; PDF header rule label appends "· cap 15d".
+- Tests: default-cap test (exact TIME_EXIT at 15 sessions), cap-override test
+  (CLI/`max_hold_days=60` still honoured), config contract tests on the 15.
+
+## Reproduce
+
+```bash
+# from the engine CSV (needs the horizon columns → any run after this branch):
+python scripts/horizon_study.py --csv output/backtest/gap_pullback_trades_5y_<date>.csv
+```
+
+The study is re-computed on every Stage-3B report (`summary["horizon_study"]`,
+PDF page 2) so if a future dataset pushes another cap ahead on the worst-side
+netPF, the verdict flips without a code change.

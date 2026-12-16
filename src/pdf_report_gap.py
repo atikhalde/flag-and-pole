@@ -79,11 +79,12 @@ def _rules_label(meta: Dict[str, Any]) -> str:
     risk_lo = float(meta.get("min_risk_pct", 3.0))
     risk_hi = float(meta.get("max_risk_pct", 25.0))
     touch = "deep" if meta.get("require_both_ema_touch", True) else "EMA9/15"
+    cap = int(meta.get("max_hold_days", 15))
     # Kept terse on purpose: this string is drawn into fixed-width page headers
     # (banner subtitle, fontsize 8.3) — verified to fit within the page width.
     return (
         f"{dows} · ₹{lo:g}–{hi_s} · risk {risk_lo:g}–{risk_hi:g}% · Gap {gap:g}–{max_gap:g}% + "
-        f"Close≥{cl:g}% → {touch} ≤{wait}d → EMA9 bounce→ SL−{buf:g}% → trail <EMA9"
+        f"Close≥{cl:g}% → {touch} ≤{wait}d → bounce→SL−{buf:g}% → trail <EMA9 · cap {cap}d"
     )
 
 

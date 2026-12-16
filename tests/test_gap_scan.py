@@ -277,13 +277,17 @@ class TestManageParity(unittest.TestCase):
                  (102.5, 104.5, 100.9, 104.0)]    # idx41 touch + bounce (entry)
         for _ in range(62):                        # long, non-threatening drift
             bars.append((101.0, 101.5, 100.9, 101.2))
-        df = _df(bars)                            # entry idx41, cap bar idx101, len 104
+        df = _df(bars)
+        cap = int(self.cfg["gap_pullback"]["max_hold_days"])   # v6: 15 sessions
         ema9, _ = compute_ema_for(df, self.cfg)
         pos = self._pos(df, entry_idx=41, gap_idx=40, entry_price=104.0, sl=100.85)
         res = manage_position(df, ema9, pos, self.cfg)
         self.assertEqual(res["status"], "exited")
         self.assertEqual(res["outcome"], "TIME_EXIT")
+        self.assertEqual(res["hold_days"], cap)               # cap bar = entry + 15
         t = backtest_single_symbol("T", "T", df, self.cfg)[0]
+        self.assertEqual(t.outcome, "TIME_EXIT")
+        self.assertEqual(t.hold_days, cap)
         self.assertEqual(res["exit_price"], t.exit_price)
         self.assertEqual(res["exit_date"], t.exit_date)
 
@@ -485,6 +489,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(g["max_risk_pct"], 25.0)
         self.assertEqual(g["max_wait_days"], 4)
         self.assertEqual(g["allowed_gap_dows"], ["Mon", "Wed"])
+        self.assertEqual(g["max_hold_days"], 15)      # v6: 15-session hold cap (horizon study)
 
 
 if __name__ == "__main__":

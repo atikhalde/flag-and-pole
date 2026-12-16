@@ -287,6 +287,7 @@ def run_gap_backtest(
         "max_entry_price": float(g_cfg.get("max_entry_price", 2000.0)),
         "min_risk_pct": float(g_cfg.get("min_risk_pct", 3.0)),
         "max_risk_pct": float(g_cfg.get("max_risk_pct", 25.0)),
+        "max_hold_days": int(max_hold_days) if max_hold_days else int(g_cfg.get("max_hold_days", 15)),
         "sl_buffer_pct": float(g_cfg.get("sl_buffer_pct", 0.02)),
         "date_from": eff_start,
         "date_to": eff_end,
@@ -312,14 +313,14 @@ def run_gap_backtest(
         caption = (
             f"📊 <b>NSE STAGE 3B GAP-UP EMA PULLBACK BACKTEST ({period.upper()})</b>\n"
             f"📅 {eff_start} → {eff_end} | 🔎 Scanned: <b>{len(daily_map)}</b> NSE stocks\n"
-            f"🛡 Rules (v5): <b>Gap {meta['min_gap_pct']:g}–{meta['max_gap_pct']:g}% on "
+            f"🛡 Rules (v6): <b>Gap {meta['min_gap_pct']:g}–{meta['max_gap_pct']:g}% on "
             f"{'/'.join(meta.get('allowed_gap_dows', ['Mon', 'Wed'])) or 'any day'} + "
             f"Close ≥{meta['min_close_gain_pct']:g}% → entry ₹{meta['min_entry_price']:g}–"
             f"{meta['max_entry_price']:g} → "
             f"{'Deep ' if meta['require_both_ema_touch'] else ''}EMA9/15 touch ≤{meta['max_wait_days']}d → "
             f"EMA9 bounce entry → SL swing−{meta['sl_buffer_pct']:g}% "
             f"(risk {meta['min_risk_pct']:g}–{meta['max_risk_pct']:g}%) "
-            f"→ trail on close &lt; EMA9</b>\n\n"
+            f"→ trail on close &lt; EMA9 · cap {meta['max_hold_days']}d</b>\n\n"
             f"⚠ <b>Gapped-through stops:</b> {summary.get('gapped_exits', 0)} exits opened BELOW the stop "
             f"(cannot fill at SL) | <b>+10% mark-ups:</b> touched {summary.get('mfe10_touched', 0)}, "
             f"kept ≥+10%: {summary.get('mfe10_kept', 0)} (no TP by design)\n\n"
@@ -377,7 +378,7 @@ def main() -> None:
         "--max-hold-days",
         type=int,
         default=None,
-        help="Override max trading days to hold a trade (default: gap_pullback.max_hold_days = 60)",
+        help="Override max trading days to hold a trade (default: gap_pullback.max_hold_days = 15)",
     )
     parser.add_argument("--send-telegram", action="store_true", help="Send generated PDF report to Telegram bots")
     parser.add_argument("--no-live-refresh", action="store_true", help="Use bundled data/nse_universe.csv only")

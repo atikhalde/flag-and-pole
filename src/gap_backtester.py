@@ -35,6 +35,13 @@ the user's Gap-Up Pullback strategy rules:
   Rule 8  TRAIL: stop stays static while every candle closes above EMA9
   Rule 9  BREAK: any candle closing below EMA9 moves the SL to just below that
                   candle's low (same buffer); the trade exits when that SL is hit
+  Rule 10 HOLD CAP: time exit at the close of session max_hold_days after entry.
+                  v6: max_hold_days=15 (was 60). The holding-period study on the
+                  5y v5 set (n=272 complete windows) showed the 15-session cap
+                  lifts netPF 6.31 -> 6.67, IS 5.47 -> 5.80, OOS 6.64 -> 7.01,
+                  avg net +8.08% -> +8.60%, net%/day +0.581 -> +0.804 and cuts
+                  avg hold 13.9 -> 10.7d; paired sign test 83 better / 33 worse
+                  (p<0.001), tail-robust.
 
 v2 gate validation (5y full-NSE backtest, 3,375 realized trades, see
 GAP_BACKTEST_ANALYSIS.md): gap [5,8)% + wait<=6 + deep touch lifts net PF
@@ -392,7 +399,7 @@ def backtest_single_symbol(
         else None
     )
     ema_warmup = max(1, int(g_cfg.get("ema_warmup_bars", 20)))
-    hold_cap = int(max_hold_days) if max_hold_days else int(g_cfg.get("max_hold_days", 60))
+    hold_cap = int(max_hold_days) if max_hold_days else int(g_cfg.get("max_hold_days", 15))
 
     # Stage-3 parity: universe price band gate applied to the signal-day close
     u_cfg = cfg.get("universe", {})

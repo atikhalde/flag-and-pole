@@ -155,9 +155,17 @@ gap_pullback:
                                   # lifts it 4.76 -> 5.94 and trims the worst loss to -17.66%.
   min_history_bars: 40            # Min daily candles before a gap day can signal
   ema_warmup_bars: 20             # First N bars skipped so EMA9/EMA15 values are settled
-  max_hold_days: 60               # Time exit if the trade is still open (overridable via CLI).
-                                  # Analysis: cap almost never binds (2/3375); do NOT lower it —
-                                  # holds 20d+ are 99% winners (avg +22%), the EMA9 trail governs exits.
+  max_hold_days: 15               # v6 HOLD CAP: time exit after 15 sessions if still open
+                                  # (overridable via CLI). Validated on the 5y v5 run (n=272
+                                  # complete-window trades, horizon_study_5y.txt): 15d cap beats
+                                  # the 60d cap on BOTH sides — netPF 6.31 -> 6.67, IS 5.47 -> 5.80,
+                                  # OOS 6.64 -> 7.01, avg net +8.08% -> +8.60%, net%/day +0.581 ->
+                                  # +0.804, avg hold 13.9 -> 10.7d. Paired sign test on the trades
+                                  # the cap changes: 83 better / 33 worse, p<0.001, and the gain
+                                  # survives dropping the top 1/3/5 winners (+0.57/+0.41/+0.37).
+                                  # 30d cap only changes 4 trades (no-op); 5d cap loses -2.94/trade.
+                                  # The old "don't lower 60" note came from the v1 log before the
+                                  # v2-v5 gates; on the gated set the 15d cap is the winner.
 
 gap_scanner:
   # Stage-3B LIVE scanners driven by the rules above (exact backtest parity):

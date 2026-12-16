@@ -242,6 +242,44 @@ class TestEntryAndStopRules(unittest.TestCase):
         self.assertEqual(t.sl_date, "-")
         self.assertAlmostEqual(t.return_pct, 2.38, places=2)
 
+    def test_default_hold_cap_is_15_sessions(self) -> None:
+        # v6: the horizon study moved the default cap from 60 -> 15 sessions.
+        # A patient uptrend (never closes below EMA9, never hits the stop) must
+        # exit TIME_EXIT exactly 15 sessions after the entry bar.
+        bars = [FLAT] * 43
+        bars[40] = (106.0, 108.0, 105.5, 107.0)
+        bars[41] = (106.0, 106.5, 101.3, 105.0)
+        bars[42] = (103.5, 105.5, 103.2, 105.0)          # green bounce -> entry 105.0
+        px = 105.0
+        for _ in range(40):
+            px *= 1.0025
+            bars.append((px * 0.999, px * 1.004, px * 0.996, px))
+        df = _make_df(bars)
+        trades = _run(df)                                # default config (no override)
+        self.assertEqual(len(trades), 1)
+        t = trades[0]
+        self.assertEqual(t.outcome, "TIME_EXIT")
+        self.assertEqual(t.hold_days, 15)
+        self.assertEqual(t.hold_days, int(_cfg()["gap_pullback"]["max_hold_days"]))
+        self.assertEqual(t.exit_date, df.index[42 + 15].strftime("%Y-%m-%d"))
+        self.assertEqual(t.ema_break_date, "-")
+
+    def test_cap_override_still_honoured(self) -> None:
+        # CLI / scanner overrides must still win over the config default
+        bars = [FLAT] * 43
+        bars[40] = (106.0, 108.0, 105.5, 107.0)
+        bars[41] = (106.0, 106.5, 101.3, 105.0)
+        bars[42] = (103.5, 105.5, 103.2, 105.0)
+        px = 105.0
+        for _ in range(62):
+            px *= 1.0025
+            bars.append((px * 0.999, px * 1.004, px * 0.996, px))
+        df = _make_df(bars)
+        t60 = _run(df, max_hold_days=60)[0]
+        self.assertEqual(t60.outcome, "TIME_EXIT")
+        self.assertEqual(t60.hold_days, 60)
+        self.assertEqual(t60.exit_date, df.index[42 + 60].strftime("%Y-%m-%d"))
+
     def test_min_bounce_body_filter(self) -> None:
         cfg = _cfg()
         cfg["gap_pullback"] = dict(cfg["gap_pullback"], min_bounce_body_pct=5.0)
@@ -567,6 +605,7 @@ class TestRunnerWiring(unittest.TestCase):
         self.assertEqual(g["max_risk_pct"], 25.0)       # v5: tail ceiling (tight caps fail validation)
         self.assertEqual(g["ema_fast"], 9)
         self.assertEqual(g["ema_slow"], 15)
+        self.assertEqual(g["max_hold_days"], 15)        # v6: 15-session hold cap (horizon study)
 
     def test_warmup_bounds_add_buffer(self) -> None:
         dl_start, eff_start, eff_end = _compute_warmup_bounds(
