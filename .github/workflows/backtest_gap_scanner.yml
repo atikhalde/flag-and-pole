@@ -31,7 +31,7 @@ on:
         type: boolean
 
 permissions:
-  contents: write   # analysis dispatches publish the holding-period study back to their branch
+  contents: read
 
 concurrency:
   group: backtest-gap-pullback
@@ -114,22 +114,6 @@ jobs:
           fi
           python -m src.run_gap_backtest $ARGS
 
-      - name: Holding-period study (5/15/30/50/60 sessions)
-        if: always()
-        env:
-          PYTHONPATH: ${{ github.workspace }}
-        run: |
-          PERIOD="${{ inputs.period || '2y' }}"
-          if ls output/backtest/gap_pullback_trades_*.csv >/dev/null 2>&1; then
-            CSV="$(ls -t output/backtest/gap_pullback_trades_*.csv | head -1)"
-            echo "trades CSV: $CSV"
-            python scripts/horizon_study.py --csv "$CSV" --cost 0.25 \
-              > "output/backtest/horizon_study_${PERIOD}.txt" || true
-            cat "output/backtest/horizon_study_${PERIOD}.txt" || true
-          else
-            echo "no trades CSV produced — skipping horizon study"
-          fi
-
       - name: Upload Gap Backtest PDF Report & Trades CSV
         if: always()
         uses: actions/upload-artifact@v7
@@ -138,37 +122,5 @@ jobs:
           path: |
             output/backtest/gap_pullback_*.pdf
             output/backtest/gap_pullback_*.csv
-            output/backtest/horizon_study_*.txt
           if-no-files-found: warn
           retention-days: 30
-
-      - name: Publish holding-period study to the dispatched branch
-        # Only analysis branches (non-main) get the study committed back; main
-        # stays artifact-only so scheduled/report runs never push commits.
-        if: always() && github.ref_name != 'main'
-        env:
-          PYTHONPATH: ${{ github.workspace }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          shopt -s nullglob
-          files=(output/backtest/horizon_study_*.txt)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "no study output to commit"; exit 0
-          fi
-          mkdir -p /tmp/gh_study_out
-          cp "${files[@]}" /tmp/gh_study_out/
-          for attempt in 1 2 3; do
-            git fetch origin "${{ github.ref_name }}"
-            git reset --hard "origin/${{ github.ref_name }}"
-            mkdir -p output/backtest
-            cp /tmp/gh_study_out/* output/backtest/
-            git add output/backtest/horizon_study_*.txt
-            if git diff --cached --quiet; then echo "no study changes"; exit 0; fi
-            git commit -m "chore(gap-study): update holding-period study [skip ci]"
-            if git push origin "HEAD:${{ github.ref_name }}"; then
-              echo "study pushed"; exit 0
-            fi
-            sleep $((attempt * 5))
-          done
-          echo "failed to publish study output"; exit 1

@@ -25,6 +25,11 @@ on:
         required: false
         default: "0"
         type: string
+  # workflow_dispatch only exists for workflows on the default branch, so the
+  # study can also be kicked off from any branch by touching the marker file.
+  push:
+    paths:
+      - "output/backtest/.run_horizon_study"
 
 permissions:
   contents: write
@@ -67,6 +72,7 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}
         run: |
           PERIOD="${{ inputs.period || '5y' }}"
+          echo "period=$PERIOD max_symbols=${{ inputs.max_symbols || '0' }} event=${{ github.event_name }}"
           CSV="$(ls -t output/backtest/gap_pullback_trades_*.csv | head -1)"
           echo "trades CSV: $CSV"
           python scripts/horizon_study.py --csv "$CSV" --cost 0.25 \
