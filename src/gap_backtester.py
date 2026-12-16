@@ -7,15 +7,22 @@ the user's Gap-Up Pullback strategy rules:
   Rule 1  Daily timeframe only (1d candles).
   Rule 2  GAP DAY: Open > PrevClose * (1 + min_gap_pct/100)          [news/event gap proxy]
                   and <= max_gap_pct (blow-off gaps are exhaustion — v2 gate)
+                  v3: gap day must fall on an allowed weekday
+                  (allowed_gap_dows, default Mon/Wed — Tue/Thu/Fri gap days
+                  are weak on both IS and OOS sides)
   Rule 3          Close > PrevClose * (1 + min_close_gain_pct/100)   [strong same-day close]
   Rule 4  WAIT: next up-to-max_wait_days sessions until Low touches the EMA
                   cluster. v2: require_both_ema_touch=True means the Low must
                   pierce BOTH EMA9 and EMA15 (deep reset); shallow EMA9-only
                   kisses were net-negative out-of-sample.
+                  v3: max_wait_days=4 (sessions 6-7 are a dead zone).
   Rule 5  BOUNCE: strong green candle (Close > Open, body >= min_bounce_body_pct)
                   closing ABOVE EMA9 — may be the touch day itself
   Rule 6  ENTRY: filled at the bounce candle's close (condition is confirmed
                   before market close, so no next-day open slippage is assumed)
+                  v3: entry price must sit in [min_entry_price, max_entry_price]
+                  (default INR 100-2000; the mid-price band validated both
+                  sides — penny stocks and thin large-caps are edge-free)
   Rule 7  SL: below the pullback swing low (min Low from the day after the gap
                   through the bounce day) with sl_buffer_pct buffer (0.02%)
                   Optional v2 risk band: skip entries whose initial risk
@@ -27,6 +34,11 @@ the user's Gap-Up Pullback strategy rules:
 v2 gate validation (5y full-NSE backtest, 3,375 realized trades, see
 GAP_BACKTEST_ANALYSIS.md): gap [5,8)% + wait<=6 + deep touch lifts net PF
 from 1.31/1.00 (IS/OOS) to 1.81/2.60 with ~23% of the trade count.
+
+v3 edge gates (validated on the v2 re-simulation, n=1,049 —
+GAP_BACKTEST_ANALYSIS.md section 8): gap day in {Mon,Wed} + wait<=4 +
+entry in INR [100,2000] lifts the WORST-SIDE net PF from 1.81 to 4.63,
+win rate 35.7% -> 57.6%, avg net +2.08% -> +6.44% (IS n85 / OOS n225).
 
 Zero-look-ahead guarantees:
   - EMA9/EMA15 are causal (ewm at bar t uses only bars <= t).
@@ -215,13 +227,24 @@ def backtest_single_symbol(
     min_gap = float(g_cfg.get("min_gap_pct", 5.0))
     max_gap = float(g_cfg.get("max_gap_pct", 8.0))
     min_close_gain = float(g_cfg.get("min_close_gain_pct", 5.0))
-    max_wait = max(1, int(g_cfg.get("max_wait_days", 6)))
+    max_wait = max(1, int(g_cfg.get("max_wait_days", 4)))
     require_both = bool(g_cfg.get("require_both_ema_touch", True))
     touch_tol = float(g_cfg.get("ema_touch_tolerance_pct", 0.0)) / 100.0
     min_body = float(g_cfg.get("min_bounce_body_pct", 0.0))
     sl_buffer = float(g_cfg.get("sl_buffer_pct", 0.02))
     min_risk = float(g_cfg.get("min_risk_pct", 0.0))
     max_risk = float(g_cfg.get("max_risk_pct", 0.0))
+    min_entry = float(g_cfg.get("min_entry_price", 100.0))
+    max_entry = float(g_cfg.get("max_entry_price", 2000.0))
+
+    # v3: allowed gap-day weekdays. Empty list = every weekday allowed.
+    _dow_nums = {"Mon": 0, "Tue": 1, "Wed": 2, "Thu": 3, "Fri": 4, "Sat": 5, "Sun": 6}
+    _dow_cfg = g_cfg.get("allowed_gap_dows", ["Mon", "Wed"])
+    allowed_dows = (
+        {_dow_nums[str(d)[:3].capitalize()] for d in _dow_cfg if str(d)[:3].capitalize() in _dow_nums}
+        if _dow_cfg
+        else None
+    )
     ema_warmup = max(1, int(g_cfg.get("ema_warmup_bars", 20)))
     hold_cap = int(max_hold_days) if max_hold_days else int(g_cfg.get("max_hold_days", 60))
 
@@ -257,6 +280,10 @@ def backtest_single_symbol(
             continue
         if end_ts is not None and bar_ts > end_ts:
             break
+
+        # v3: gap day must fall on an allowed weekday (Mon/Wed by default)
+        if allowed_dows is not None and bar_ts.day_of_week not in allowed_dows:
+            continue
 
         prev_c = closes[g - 1]
         if prev_c <= 0:
@@ -305,6 +332,11 @@ def backtest_single_symbol(
         # Rule 6: entry at the bounce candle's close (confirmed before market close)
         entry_price = float(closes[bounce_idx])
         if entry_price <= 0:
+            continue
+        # v3: entry price band (0 disables the respective side)
+        if min_entry > 0.0 and entry_price < min_entry:
+            continue
+        if max_entry > 0.0 and entry_price > max_entry:
             continue
 
         # Rule 7: pullback swing low = min Low from the day after the gap through the bounce

@@ -1,0 +1,308 @@
+[saved derived trade table -> output/backtest/trades_5y_v2_derived.csv]
+====================================================================================================
+STAGE 3B GAP-UP EMA PULLBACK — DEEP BACKTEST ANALYSIS
+====================================================================================================
+
+### 0. Trade-log integrity (every rule re-checked)
+  [PASS] gap_pct >= 5
+  [PASS] wait_days in [1..14] (Rule 4 = 10 sessions + NSE-holiday slack)
+  [PASS] touch >= gap
+  [PASS] entry >= touch
+  [PASS] exit >= entry
+  [PASS] sl <= swing_low
+  [PASS] sl < entry
+  [PASS] sl_date >= entry (when set)
+  [PASS] break_date >= entry (when set)
+  [PASS] hold_days <= 65 (Rule 9 = 60 sessions + NSE-holiday slack)
+  [PASS] outcome domain
+  [PASS] SL_HIT implies negative ret
+  [PASS] OPEN implies ret == mark-to-market
+  [PASS] no duplicate symbol+entry_date
+  [PASS] one live trade per symbol (exit <= next entry)
+
+### 1. Overall performance
+  n=1049  win=38.6%  PF=2.05 (net 1.89)  avg=2.62% (net 2.37%)  median=-1.8%  hold=10.1d  SL-hit=19.4%
+  total gross edge: 2746.5% of sum-of-returns (serial, not compounded)
+
+### 1a. IS (2022-24) vs OOS (2025-26)
+       seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+ IS(22-24) 420  35.7 1.97   1.81  2.33  2.08 -1.85  978.5   9.4 14.3
+OOS(25-26) 629  40.5 2.10   1.95  2.81  2.56 -1.80 1768.0  10.6 22.9
+
+### 1b. By entry year
+ seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+2022 175  26.3 0.94   0.87 -0.17 -0.42 -2.60  -29.8   7.9 16.0
+2023  74  33.8 1.92   1.77  2.37  2.12 -2.50  175.3  10.0  9.5
+2024 168  45.8 3.77   3.44  4.88  4.63 -0.70  819.6  10.8 14.9
+2025 239  15.5 0.45   0.42 -1.96 -2.21 -3.10 -469.0   6.7 28.9
+2026 390  55.9 3.98   3.69  5.74  5.49  1.25 2237.0  13.0 19.2
+
+### 2. Outcome anatomy
+  SL_HIT          n=  204 (19.4%)  avg= -4.20%  med= -3.55%  win= 0.0%  hold= 2.4d  sum=   -856.0%
+  EMA_BREAK_EXIT  n=  841 (80.2%)  avg= +4.28%  med= -0.50%  win=47.8%  hold=12.0d  sum=   3596.7%
+  OPEN            n=    4 ( 0.4%)  avg= +1.45%  med= +0.25%  win=75.0%  hold= 5.0d  sum=      5.8%
+
+  SL-hit speed (days from entry to stop):
+
+### SL-hit by hold day
+seg  n  win%  PF  netPF  avg%  net%  med%   sum%  hold   sl%
+  1 91   0.0 0.0    0.0 -3.57 -3.82 -3.10 -324.7   1.0 100.0
+  2 58   0.0 0.0    0.0 -4.50 -4.75 -3.75 -261.1   2.0 100.0
+3-4 32   0.0 0.0    0.0 -5.68 -5.93 -4.90 -181.8   3.5 100.0
+5-9 21   0.0 0.0    0.0 -3.74 -3.99 -3.00  -78.6   6.9 100.0
+
+  Initial risk at entry (entry -> swing-low SL):
+
+### Initial risk bands
+seg   n  win%   PF  netPF  avg%  net%  med%  sum%  hold  sl%
+1-2  47  14.9 1.61   1.37  0.84  0.59 -1.50  39.4   5.6 63.8
+2-3 104  30.8 1.63   1.44  1.09  0.84 -2.00 113.7   7.6 45.2
+3-4 149  32.9 2.04   1.84  2.10  1.85 -2.10 312.8   8.8 32.2
+4-6 267  43.4 2.62   2.42  3.70  3.45 -1.60 987.3  10.2 18.7
+6-8 192  44.3 2.49   2.31  3.62  3.37 -1.35 694.4  12.0  5.7
+ 8+ 287  40.4 1.61   1.51  2.10  1.85 -2.10 601.7  11.3  5.2
+
+  Trail lag: sessions from EMA9-break candle to final SL hit (EMA_BREAK_EXIT):
+
+### trail lag
+seg   n  win%    PF  netPF  avg%  net%  med%   sum%  hold  sl%
+  1 482  38.6  1.95   1.81  2.43  2.18 -1.45 1172.0   9.7  0.0
+  2 119  34.5  1.51   1.38  1.25  1.00 -2.10  148.2   9.4  0.0
+3-4  91  61.5  4.73   4.33  5.35  5.10  1.30  486.8  13.6  0.0
+ 5+ 148  80.4 19.43  17.75 12.13 11.88  7.85 1794.6  20.8  0.0
+
+### 3a. By gap size %
+ seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+ 5-6 525  40.6 2.51   2.32  3.60  3.35  -1.5 1890.8  11.1 17.5
+ 6-8 519  36.6 1.63   1.50  1.64  1.39  -2.0  851.9   9.2 21.6
+8-10   5  40.0 1.36   1.22  0.76  0.51  -2.5    3.8  10.6  0.0
+
+### 3b. By wait (gap -> entry sessions)
+seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+  1 212  55.7 4.98   4.61  7.02  6.77  1.45 1488.0  13.8 23.6
+2-3 353  37.4 1.77   1.64  2.01  1.76 -1.90  710.3   9.8 21.8
+4-5 275  34.5 1.76   1.62  1.89  1.64 -1.70  521.0   9.2 16.4
+6-7 207  28.5 1.03   0.95  0.08 -0.17 -2.60   17.2   8.1 15.5
+
+### 3c. By EMA touched
+ seg    n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+BOTH 1049  38.6 2.05   1.89  2.62  2.37  -1.8 2746.5  10.1 19.4
+
+### 3d. By gap day of week
+seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+Fri 153  28.1 1.01   0.93  0.04 -0.21 -2.50    5.9   8.3 20.3
+Mon 238  35.3 1.99   1.83  2.37  2.12 -1.70  564.3   9.2 22.3
+Thu 106  27.4 1.02   0.94  0.06 -0.19 -2.55    6.4   8.1 17.9
+Tue 186  23.1 0.58   0.53 -1.31 -1.56 -2.70 -244.3   6.6 28.5
+Wed 366  56.3 4.33   4.04  6.60  6.35  2.05 2414.2  13.9 13.1
+
+### 3e. By entry price
+    seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+   <100 230  34.3 1.64   1.52  1.84  1.59 -2.45  422.3   9.5 17.4
+100-500 561  40.1 2.09   1.93  2.66  2.41 -1.70 1490.5  10.2 19.6
+ 500-2k 219  38.8 2.60   2.40  3.72  3.47 -1.60  815.7  10.8 18.3
+    2k+  39  41.0 1.25   1.11  0.46  0.21 -1.80   18.0   9.4 35.9
+
+### 3f. By hold days
+  seg   n  win%     PF  netPF  avg%  net%  med%   sum%  hold  sl%
+  1-2 223   0.4   0.01   0.01 -3.95 -4.20 -3.50 -881.8   1.6 66.8
+  3-4 170   1.2   0.00   0.00 -4.34 -4.59 -3.90 -737.6   3.4 18.8
+  5-7 155   5.2   0.03   0.02 -4.07 -4.32 -3.40 -630.6   6.0  8.4
+ 8-11 147  38.1   0.46   0.38 -1.13 -1.38 -0.90 -165.4   9.5  6.1
+12-19 172  91.9  44.77  38.24  7.05  6.80  5.65 1212.4  15.2  0.6
+  20+ 182  98.9 681.95 620.68 21.70 21.45 19.65 3949.5  26.1  0.0
+
+### 4. Symbol concentration
+  Worst 10 symbols by summed return:
+            n  sum_ret  wins
+symbol                      
+SPECTSTM    3    -31.9   0.0
+MASKINVEST  6    -31.3   0.2
+ADL         5    -27.6   0.2
+AUSOMENT    1    -27.0   0.0
+AEROFLEX    2    -25.0   0.0
+WEIZMANIND  3    -24.8   0.0
+LAMBODHARA  3    -21.3   0.0
+EIEL        1    -19.4   0.0
+RUBYMILLS   2    -19.2   0.0
+IRIS        2    -19.2   0.0
+  Best 10 symbols by summed return:
+            n  sum_ret  wins
+symbol                      
+RAILTEL     2     61.2   1.0
+DSSL        2     61.4   0.5
+APOLLO      2     62.9   1.0
+ASHAPURMIN  3     64.4   1.0
+KALYANIFRG  2     68.1   1.0
+STARTECK    3     76.2   0.3
+SOLEX       4     77.6   0.5
+VIVIANA     8     94.0   0.4
+INDOTECH    1    102.9   1.0
+OMAXAUTO    1    128.8   1.0
+  symbols traded: 739 | top-20 worst share of total losses: -409% of net 2746%
+
+### 5. Regime stability (rolling 250-trade PF by entry order)
+  windows: 16 | windows with PF<1.0: 4 (25%)
+  first PF<1 window: ('2025-05', np.float64(0.62)) | last: ('2026-03', np.float64(0.55))
+  quarterly PF:
+   seg   n  win%    PF  netPF  avg%  net%  med%   sum%  hold  sl%
+2022Q1  72  25.0  0.97   0.91 -0.09 -0.34 -3.10   -6.5   9.0  8.3
+2022Q2  57  17.5  0.53   0.48 -1.57 -1.82 -3.20  -89.7   5.6 31.6
+2022Q3  19  26.3  0.89   0.78 -0.19 -0.44 -1.70   -3.6   7.7 15.8
+2022Q4  27  48.1  2.75   2.45  2.59  2.34 -0.10   70.0   9.7  3.7
+2023Q1  30  26.7  0.72   0.66 -0.85 -1.10 -3.10  -25.6   7.3 13.3
+2023Q2  13  38.5  2.04   1.85  2.14  1.89 -1.60   27.8  11.8  7.7
+2023Q3  11  36.4  0.44   0.39 -1.55 -1.80 -2.50  -17.0  10.1  9.1
+2023Q4  20  40.0  5.60   5.18  9.51  9.26 -1.35  190.1  12.7  5.0
+2024Q1  22  40.9  1.36   1.25  0.93  0.68 -1.85   20.4   8.6 27.3
+2024Q2  80  60.0 10.36   9.28  9.40  9.15  2.60  751.8  13.7  7.5
+2024Q3  33  36.4  1.60   1.43  1.11  0.86 -1.90   36.6   8.5 27.3
+2024Q4  33  24.2  1.11   1.02  0.33  0.08 -2.60   10.8   7.8 12.1
+2025Q1 113   7.1  0.25   0.24 -3.43 -3.68 -3.80 -387.5   5.3 32.7
+2025Q2  83  31.3  1.19   1.08  0.46  0.21 -1.90   38.5   9.6 22.9
+2025Q3  23   8.7  0.13   0.12 -2.25 -2.50 -1.90  -51.8   5.3 26.1
+2025Q4  20   5.0  0.10   0.09 -3.41 -3.66 -3.55  -68.2   4.0 35.0
+2026Q1  92  20.7  0.48   0.43 -1.78 -2.03 -3.05 -163.9   5.9 34.8
+2026Q2 217  85.7 22.64  20.92 12.09 11.84  8.80 2624.6  19.2  4.6
+2026Q3  38  15.8  0.49   0.45 -1.79 -2.04 -3.30  -68.0   4.6 34.2
+2026Q4  43  16.3  0.15   0.13 -3.62 -3.87 -3.10 -155.7   4.3 46.5
+
+### 6. Candidate signal filters scored on IS and OOS separately
+  (a filter 'holds' only if it improves net avg% or netPF on BOTH sides with n>=80/side)
+                       filter  IS_n  IS_net%  IS_netPF  OOS_n  OOS_net%  OOS_netPF verdict
+                     baseline   420     2.08      1.81    629      2.56       1.95   fails
+                    gap 6-12%   206     1.55      1.63    318      1.27       1.43   fails
+                     gap 5-8%   420     2.08      1.81    629      2.56       1.95   fails
+                     gap >=6%   206     1.55      1.63    318      1.27       1.43   fails
+                     wait 1-4   266     1.47      1.54    439      3.94       2.64   fails
+                     wait 1-6   392     1.95      1.76    604      2.59       1.96   fails
+                    wait 3-10   309     2.39      1.96    385      0.75       1.25   fails
+touch EMA9-ish (EMA9 or BOTH)   420     2.08      1.81    629      2.56       1.95   fails
+              touch BOTH only   420     2.08      1.81    629      2.56       1.95   fails
+                    risk 1-4%   105     1.19      1.70    195      1.36       1.63   fails
+                  risk 0.5-6%   199     1.32      1.65    371      2.82       2.23   fails
+                    risk >=1%   418     2.10      1.82    628      2.57       1.95   HOLDS
+                     risk <6%   199     1.32      1.65    371      2.82       2.23   fails
+                  price >=100   306     3.02      2.29    513      2.33       1.88   fails
+              gap dow not Mon   290     0.72      1.26    521      3.40       2.29   fails
+
+### 7. Filter combinations (grid) — top by OOS net avg% with n>=150/side
+  Top 15 by worst-side netPF (robustness-first):
+                                     combo  IS_n  IS_net%  IS_netPF  OOS_n  OOS_net%  OOS_netPF  both_pos  min_net%  min_netPF
+      gap=any wait=<=10 risk=>=1 touch=any   418     2.10      1.82    628      2.57       1.95      True      2.10       1.82
+  gap=any wait=<=10 risk=>=1 touch=EMA9ish   418     2.10      1.82    628      2.57       1.95      True      2.10       1.82
+      gap=any wait=<=10 risk=any touch=any   420     2.08      1.81    629      2.56       1.95      True      2.08       1.81
+  gap=any wait=<=10 risk=any touch=EMA9ish   420     2.08      1.81    629      2.56       1.95      True      2.08       1.81
+       gap=any wait=<=6 risk=>=1 touch=any   390     1.97      1.76    603      2.60       1.96      True      1.97       1.76
+   gap=any wait=<=6 risk=>=1 touch=EMA9ish   390     1.97      1.76    603      2.60       1.96      True      1.97       1.76
+       gap=any wait=<=6 risk=any touch=any   392     1.95      1.76    604      2.59       1.96      True      1.95       1.76
+   gap=any wait=<=6 risk=any touch=EMA9ish   392     1.95      1.76    604      2.59       1.96      True      1.95       1.76
+    gap=any wait=<=10 risk=0.5-6 touch=any   199     1.32      1.65    371      2.82       2.23      True      1.32       1.65
+gap=any wait=<=10 risk=0.5-6 touch=EMA9ish   199     1.32      1.65    371      2.82       2.23      True      1.32       1.65
+     gap=any wait=<=6 risk=0.5-6 touch=any   191     1.13      1.55    362      2.91       2.28      True      1.13       1.55
+ gap=any wait=<=6 risk=0.5-6 touch=EMA9ish   191     1.13      1.55    362      2.91       2.28      True      1.13       1.55
+       gap=any wait=<=4 risk=>=1 touch=any   264     1.49      1.54    439      3.94       2.64      True      1.49       1.54
+   gap=any wait=<=4 risk=>=1 touch=EMA9ish   264     1.49      1.54    439      3.94       2.64      True      1.49       1.54
+       gap=any wait=<=4 risk=any touch=any   266     1.47      1.54    439      3.94       2.64      True      1.47       1.54
+
+  Baseline for reference:
+                               combo  IS_n  IS_net%  IS_netPF  OOS_n  OOS_net%  OOS_netPF  both_pos  min_net%  min_netPF
+gap=any wait=<=10 risk=any touch=any   420     2.08      1.81    629      2.56       1.95      True      2.08       1.81
+ gap=any wait=<=4 risk=any touch=any   266     1.47      1.54    439      3.94       2.64      True      1.47       1.54
+ gap=any wait=<=6 risk=any touch=any   392     1.95      1.76    604      2.59       1.96      True      1.95       1.76
+
+### 8. Focused confirmation
+
+  8a. Per-wait-value (each session after the gap):
+ wait   n  win%   PF  avg%  IS_n  IS_netPF  OOS_n  OOS_netPF
+    1 212  55.7 4.98  7.02    53      0.66    159       7.29
+    2 143  28.0 1.13  0.41    58      2.28     85       0.47
+    3 210  43.8 2.35  3.10    88      1.46    122       2.89
+    4 140  32.9 1.25  0.70    67      1.85     73       0.71
+    5 135  36.3 2.42  3.13    62      3.49     73       1.45
+    6 156  22.4 0.73 -0.89    64      1.47     92       0.32
+    7  51  47.1 2.24  3.05    26      2.54     25       1.65
+
+  8b. Touch type IS/OOS detail:
+touch    n  IS_net%  IS_netPF  OOS_net%  OOS_netPF
+ BOTH 1049     2.08      1.81      2.56       1.95
+ EMA9    0     0.00      0.00      0.00       0.00
+EMA15    0     0.00      0.00      0.00       0.00
+
+  8c. Gap day-of-week IS/OOS detail:
+dow   n  IS_net%  IS_netPF  OOS_net%  OOS_netPF
+Mon 238     5.12      3.34     -1.49       0.50
+Tue 186    -1.33      0.60     -1.73       0.47
+Wed 366     2.29      2.13      6.96       4.31
+Thu 106     1.71      1.67     -2.86       0.21
+Fri 153     0.94      1.35     -2.50       0.35
+
+  8d. Deep-touch x wait x risk x gap grid (touch = BOTH only), n>=150/side:
+                               combo    n  IS_n  IS_net%  IS_netPF  OOS_n  OOS_net%  OOS_netPF  min_netPF  min_net%
+ gap=<8 wait=<=5 risk=any touch=BOTH  837   326     2.12      1.82    511      3.54       2.44       1.82      2.12
+ gap=<8 wait=any risk=any touch=BOTH 1044   417     2.11      1.82    627      2.56       1.95       1.82      2.11
+gap=any wait=<=5 risk=any touch=BOTH  840   328     2.10      1.81    512      3.56       2.45       1.81      2.10
+gap=<10 wait=<=5 risk=any touch=BOTH  840   328     2.10      1.81    512      3.56       2.45       1.81      2.10
+gap=5-8 wait=<=5 risk=any touch=BOTH  840   328     2.10      1.81    512      3.56       2.45       1.81      2.10
+gap=any wait=any risk=any touch=BOTH 1049   420     2.08      1.81    629      2.56       1.95       1.81      2.08
+gap=<10 wait=any risk=any touch=BOTH 1049   420     2.08      1.81    629      2.56       1.95       1.81      2.08
+gap=5-8 wait=any risk=any touch=BOTH 1049   420     2.08      1.81    629      2.56       1.95       1.81      2.08
+ gap=<8 wait=<=6 risk=any touch=BOTH  991   389     1.98      1.77    602      2.59       1.96       1.77      1.98
+gap=any wait=<=6 risk=any touch=BOTH  996   392     1.95      1.76    604      2.59       1.96       1.76      1.95
+gap=<10 wait=<=6 risk=any touch=BOTH  996   392     1.95      1.76    604      2.59       1.96       1.76      1.95
+gap=5-8 wait=<=6 risk=any touch=BOTH  996   392     1.95      1.76    604      2.59       1.96       1.76      1.95
+  gap=<8 wait=any risk=<6 touch=BOTH  567   197     1.34      1.67    370      2.79       2.21       1.67      1.34
+ gap=any wait=any risk=<6 touch=BOTH  570   199     1.32      1.65    371      2.82       2.23       1.65      1.32
+ gap=<10 wait=any risk=<6 touch=BOTH  570   199     1.32      1.65    371      2.82       2.23       1.65      1.32
+ gap=5-8 wait=any risk=<6 touch=BOTH  570   199     1.32      1.65    371      2.82       2.23       1.65      1.32
+  gap=<8 wait=<=6 risk=<6 touch=BOTH  550   189     1.15      1.56    361      2.89       2.27       1.56      1.15
+ gap=any wait=<=6 risk=<6 touch=BOTH  553   191     1.13      1.55    362      2.91       2.28       1.55      1.13
+ gap=<10 wait=<=6 risk=<6 touch=BOTH  553   191     1.13      1.55    362      2.91       2.28       1.55      1.13
+ gap=5-8 wait=<=6 risk=<6 touch=BOTH  553   191     1.13      1.55    362      2.91       2.28       1.55      1.13
+ gap=<8 wait=any risk=2-6 touch=BOTH  517   176     1.10      1.52    341      3.17       2.35       1.52      1.10
+gap=any wait=any risk=2-6 touch=BOTH  520   178     1.07      1.51    342      3.20       2.36       1.51      1.07
+gap=<10 wait=any risk=2-6 touch=BOTH  520   178     1.07      1.51    342      3.20       2.36       1.51      1.07
+gap=5-8 wait=any risk=2-6 touch=BOTH  520   178     1.07      1.51    342      3.20       2.36       1.51      1.07
+ gap=any wait=<=5 risk=<6 touch=BOTH  472   163     1.05      1.50    309      3.96       2.97       1.50      1.05
+  gap=<8 wait=<=5 risk=<6 touch=BOTH  470   162     1.05      1.50    308      3.93       2.95       1.50      1.05
+ gap=<10 wait=<=5 risk=<6 touch=BOTH  472   163     1.05      1.50    309      3.96       2.97       1.50      1.05
+ gap=5-8 wait=<=5 risk=<6 touch=BOTH  472   163     1.05      1.50    309      3.96       2.97       1.50      1.05
+ gap=<8 wait=<=6 risk=2-6 touch=BOTH  500   168     0.88      1.41    332      3.28       2.41       1.41      0.88
+gap=any wait=<=6 risk=2-6 touch=BOTH  503   170     0.85      1.40    333      3.31       2.43       1.40      0.85
+gap=<10 wait=<=6 risk=2-6 touch=BOTH  503   170     0.85      1.40    333      3.31       2.43       1.40      0.85
+gap=5-8 wait=<=6 risk=2-6 touch=BOTH  503   170     0.85      1.40    333      3.31       2.43       1.40      0.85
+
+  8e. Year-by-year for top combo [gap=<8 wait=<=5 risk=any touch=BOTH]:
+
+### top-combo by year
+ seg   n  win%   PF  netPF  avg%  net%  med%   sum%  hold  sl%
+2022 133  24.1 0.62   0.57 -1.22 -1.47  -2.8 -162.1   7.3 18.0
+2023  53  28.3 1.61   1.49  1.69  1.44  -2.5   89.4   9.3  9.4
+2024 137  48.9 4.77   4.34  6.07  5.82  -0.3  831.0  11.4 17.5
+2025 169  17.8 0.55   0.50 -1.43 -1.68  -2.9 -241.9   7.1 32.0
+2026 342  57.6 4.34   4.04  6.37  6.12   1.9 2177.6  13.6 19.0
+
+### top-combo by quarter
+   seg   n  win%    PF  netPF  avg%  net%  med%   sum%  hold  sl%
+2022Q1  53  20.8  0.47   0.43 -2.09 -2.34 -3.20 -110.7   7.9  9.4
+2022Q2  48  18.8  0.50   0.46 -1.71 -1.96 -3.35  -82.3   5.5 35.4
+2022Q3  13  15.4  0.05   0.02 -1.89 -2.14 -1.90  -24.6   6.5 15.4
+2022Q4  19  52.6  3.22   2.86  2.92  2.67  0.30   55.5  10.9  0.0
+2023Q1  24  25.0  0.46   0.41 -1.71 -1.96 -3.10  -41.0   6.2 12.5
+2023Q2   9  33.3  1.37   1.22  0.73  0.48 -1.60    6.6  11.4 11.1
+2023Q3   9  22.2  0.28   0.25 -2.43 -2.68 -3.00  -21.9  10.1 11.1
+2023Q4  11  36.4  7.65   7.04 13.25 13.00 -0.50  145.7  13.5  0.0
+2024Q1  19  36.8  1.16   1.07  0.45  0.20 -2.00    8.6   8.5 31.6
+2024Q2  69  65.2 14.44  12.84 10.83 10.58  5.00  747.1  14.2  8.7
+2024Q3  26  30.8  1.49   1.34  1.02  0.77 -1.90   26.4   8.2 30.8
+2024Q4  23  30.4  1.83   1.69  2.13  1.88 -2.10   48.9   8.9 17.4
+2025Q1  62   8.1  0.22   0.20 -3.37 -3.62 -3.80 -209.0   5.0 40.3
+2025Q2  69  33.3  1.57   1.42  1.18  0.93 -1.50   81.6  10.5 24.6
+2025Q3  19   5.3  0.01   0.01 -2.66 -2.91 -1.90  -50.5   4.7 31.6
+2025Q4  19   5.3  0.11   0.10 -3.37 -3.62 -3.50  -64.0   4.1 31.6
+2026Q1  81  22.2  0.52   0.48 -1.67 -1.92 -3.10 -134.9   6.2 33.3
+2026Q2 197  86.8 25.58  23.67 12.84 12.59  9.90 2529.1  19.7  5.1
+2026Q3  30  13.3  0.38   0.35 -2.16 -2.41 -3.30  -64.9   4.4 36.7
+2026Q4  34  11.8  0.07   0.07 -4.46 -4.71 -3.45 -151.7   3.9 50.0
+
+  Top-combo overall: n=837 (baseline n=1049)

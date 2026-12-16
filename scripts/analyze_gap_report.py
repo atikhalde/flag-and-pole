@@ -496,7 +496,8 @@ def analyze(df: pd.DataFrame) -> str:
     # Year table for the top combo of 8d (or wait<=6&risk<6&BOTH fallback)
     if not g2.empty:
         top_label = g2.iloc[0]["combo"]
-        parts = dict(p.split("=") for p in top_label.split(" "))
+        # split("=", 1): values like "<=6" contain '=' themselves
+        parts = dict(p.split("=", 1) for p in top_label.split(" "))
 
         def _fn(d: pd.DataFrame) -> pd.DataFrame:
             if parts["gap"] == "<8":
