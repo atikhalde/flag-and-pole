@@ -126,6 +126,23 @@ class GapPullbackTrade:
         return asdict(self)
 
 
+def compute_ema_pairs(
+    closes: Any,
+    fast_n: int,
+    slow_n: int,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Causal EMA pair used by BOTH the backtest and the Stage-3B live scanner
+    (src/gap_scanner.py) — value at bar t uses only bars <= t. Keeping the
+    calculation in one place guarantees live signals evaluate on exactly the
+    same EMA9/EMA15 values the backtest validated.
+    """
+    close_s = pd.Series(closes)
+    ema_fast = close_s.ewm(span=int(fast_n), adjust=False).mean().to_numpy()
+    ema_slow = close_s.ewm(span=int(slow_n), adjust=False).mean().to_numpy()
+    return ema_fast, ema_slow
+
+
 def _fmt_dt(ts: Any) -> str:
     return pd.Timestamp(ts).strftime("%Y-%m-%d")
 
@@ -280,10 +297,8 @@ def backtest_single_symbol(
     dates = df.index
     n = len(df)
 
-    # Causal EMAs — value at bar t uses only bars <= t
-    close_s = pd.Series(closes)
-    ema9 = close_s.ewm(span=ema_fast_n, adjust=False).mean().to_numpy()
-    ema15 = close_s.ewm(span=ema_slow_n, adjust=False).mean().to_numpy()
+    # Causal EMAs — value at bar t uses only bars <= t (shared with live scanner)
+    ema9, ema15 = compute_ema_pairs(closes, ema_fast_n, ema_slow_n)
 
     start_ts = pd.Timestamp(start_date) if start_date else None
     end_ts = pd.Timestamp(end_date) if end_date else None

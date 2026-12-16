@@ -159,6 +159,16 @@ gap_pullback:
                                   # Analysis: cap almost never binds (2/3375); do NOT lower it —
                                   # holds 20d+ are 99% winners (avg +22%), the EMA9 trail governs exits.
 
+gap_scanner:
+  # Stage-3B LIVE scanners driven by the rules above (exact backtest parity):
+  #   run_gap_scan       — daily EOD: discover gap days, fire bounce entries,
+  #                        manage open positions (SL / trail / hold cap)
+  #   run_gap_live_scan  — intraday: SL-breach, trail re-anchor & forming-entry
+  #                        alerts on the monitored symbols only
+  alert_on_discovery: true        # Telegram "GAP WATCH" when a new gap day is found
+  live_enabled: true              # Intraday leg on/off (EOD scanner always runs)
+  max_watchlist: 80               # Cap on simultaneous pending gap candidates
+
 intraday_discovery:
   interval_minutes: 30             # Full-universe forming-candle scan, subject to workflow cadence
 
