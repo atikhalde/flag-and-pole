@@ -6,17 +6,27 @@ the user's Gap-Up Pullback strategy rules:
 
   Rule 1  Daily timeframe only (1d candles).
   Rule 2  GAP DAY: Open > PrevClose * (1 + min_gap_pct/100)          [news/event gap proxy]
+                  and <= max_gap_pct (blow-off gaps are exhaustion — v2 gate)
   Rule 3          Close > PrevClose * (1 + min_close_gain_pct/100)   [strong same-day close]
-  Rule 4  WAIT: next up-to-max_wait_days sessions until Low touches EMA9 or EMA15
+  Rule 4  WAIT: next up-to-max_wait_days sessions until Low touches the EMA
+                  cluster. v2: require_both_ema_touch=True means the Low must
+                  pierce BOTH EMA9 and EMA15 (deep reset); shallow EMA9-only
+                  kisses were net-negative out-of-sample.
   Rule 5  BOUNCE: strong green candle (Close > Open, body >= min_bounce_body_pct)
                   closing ABOVE EMA9 — may be the touch day itself
   Rule 6  ENTRY: filled at the bounce candle's close (condition is confirmed
                   before market close, so no next-day open slippage is assumed)
   Rule 7  SL: below the pullback swing low (min Low from the day after the gap
                   through the bounce day) with sl_buffer_pct buffer (0.02%)
+                  Optional v2 risk band: skip entries whose initial risk
+                  (entry -> SL) falls outside [min_risk_pct, max_risk_pct].
   Rule 8  TRAIL: stop stays static while every candle closes above EMA9
   Rule 9  BREAK: any candle closing below EMA9 moves the SL to just below that
                   candle's low (same buffer); the trade exits when that SL is hit
+
+v2 gate validation (5y full-NSE backtest, 3,375 realized trades, see
+GAP_BACKTEST_ANALYSIS.md): gap [5,8)% + wait<=6 + deep touch lifts net PF
+from 1.31/1.00 (IS/OOS) to 1.81/2.60 with ~23% of the trade count.
 
 Zero-look-ahead guarantees:
   - EMA9/EMA15 are causal (ewm at bar t uses only bars <= t).
@@ -203,11 +213,15 @@ def backtest_single_symbol(
     ema_fast_n = int(g_cfg.get("ema_fast", 9))
     ema_slow_n = int(g_cfg.get("ema_slow", 15))
     min_gap = float(g_cfg.get("min_gap_pct", 5.0))
+    max_gap = float(g_cfg.get("max_gap_pct", 8.0))
     min_close_gain = float(g_cfg.get("min_close_gain_pct", 5.0))
-    max_wait = max(1, int(g_cfg.get("max_wait_days", 10)))
+    max_wait = max(1, int(g_cfg.get("max_wait_days", 6)))
+    require_both = bool(g_cfg.get("require_both_ema_touch", True))
     touch_tol = float(g_cfg.get("ema_touch_tolerance_pct", 0.0)) / 100.0
     min_body = float(g_cfg.get("min_bounce_body_pct", 0.0))
     sl_buffer = float(g_cfg.get("sl_buffer_pct", 0.02))
+    min_risk = float(g_cfg.get("min_risk_pct", 0.0))
+    max_risk = float(g_cfg.get("max_risk_pct", 0.0))
     ema_warmup = max(1, int(g_cfg.get("ema_warmup_bars", 20)))
     hold_cap = int(max_hold_days) if max_hold_days else int(g_cfg.get("max_hold_days", 60))
 
@@ -248,9 +262,9 @@ def backtest_single_symbol(
         if prev_c <= 0:
             continue
 
-        # Rule 2: gap-up open >= 5%
+        # Rule 2: gap-up open inside the [min_gap, max_gap] band
         gap_pct = (opens[g] / prev_c - 1.0) * 100.0
-        if gap_pct < min_gap:
+        if gap_pct < min_gap or gap_pct > max_gap:
             continue
 
         # Rule 3: strong close >= +5% the same day
@@ -262,11 +276,14 @@ def backtest_single_symbol(
         if closes[g] < min_price or closes[g] > max_price:
             continue
 
-        # Rule 4: wait for the pullback to reach EMA9 / EMA15 within the window
+        # Rule 4: wait for the pullback to reach the EMA cluster within the window.
+        # v2: require_both_ema_touch -> the Low must pierce BOTH lines (deep reset).
         window_end = min(n - 1, g + max_wait)
         touch_idx: Optional[int] = None
         for j in range(g + 1, window_end + 1):
-            if lows[j] <= ema9[j] * (1.0 + touch_tol) or lows[j] <= ema15[j] * (1.0 + touch_tol):
+            hit9 = lows[j] <= ema9[j] * (1.0 + touch_tol)
+            hit15 = lows[j] <= ema15[j] * (1.0 + touch_tol)
+            if (hit9 and hit15) if require_both else (hit9 or hit15):
                 touch_idx = j
                 break
         if touch_idx is None:
@@ -295,6 +312,13 @@ def backtest_single_symbol(
         sl_init = _floor_tick(swing_low * (1.0 - sl_buffer / 100.0))
         if sl_init <= 0 or entry_price <= sl_init:
             continue  # defensive: never open a trade without positive initial risk
+
+        # Optional v2 risk band (0 = off): entry -> initial SL distance
+        risk_pct = (entry_price - sl_init) / entry_price * 100.0
+        if min_risk > 0.0 and risk_pct < min_risk:
+            continue
+        if max_risk > 0.0 and risk_pct > max_risk:
+            continue
 
         sim, exit_idx = _simulate_forward(
             df=df,
@@ -330,7 +354,7 @@ def backtest_single_symbol(
             entry_price=round(entry_price, 2),
             swing_low=round(swing_low, 2),
             sl_price=round(sl_init, 2),
-            risk_pct=round((entry_price - sl_init) / entry_price * 100.0, 2),
+            risk_pct=round(risk_pct, 2),
             ema_break_date=sim["ema_break_date"],
             sl_move_date=sim["sl_move_date"],
             final_sl_price=round(float(sim["final_sl"]), 2),

@@ -96,7 +96,8 @@ def _scenario_ema_break_and_cooldown() -> pd.DataFrame:
       i40 gap | i41 touch (EMA9+15) | i43 bounce entry @105 | rally to 121
       | i46 qualifying gap MID-TRADE (must be skipped by cooldown)
       | i48 close below EMA9 (SL -> 107.45) | i49 SL hit @107.45
-      | i50 second gap setup -> i52 bounce entry @113 | i53 initial SL hit @109.95
+      | i50 second gap setup -> i51 deep touch -> i52 bounce entry @113
+      | i53 initial SL hit @108.45 (v2 deep-touch scenario)
     """
     bars = [FLAT] * 56
     bars[40] = (106.0, 108.0, 105.5, 107.0)
@@ -110,9 +111,9 @@ def _scenario_ema_break_and_cooldown() -> pd.DataFrame:
     bars[48] = (120.0, 121.0, 107.5, 108.0)   # closes below EMA9 -> SL re-anchor
     bars[49] = (107.6, 108.0, 107.0, 107.2)   # SL 107.45 hit intraday
     bars[50] = (113.0, 114.5, 112.8, 114.0)   # second gap (+5.4% open / +6.3% close)
-    bars[51] = (112.5, 113.0, 110.0, 112.0)   # red, touch EMA9
-    bars[52] = (111.5, 113.5, 111.0, 113.0)   # green bounce, entry 113.0, swing 110.0, SL 109.95
-    bars[53] = (110.5, 111.0, 109.9, 110.2)   # initial SL hit @109.95 (SL checked before trail)
+    bars[51] = (112.5, 113.0, 108.5, 112.0)   # red, DEEP touch (pierces EMA9 & EMA15)
+    bars[52] = (111.5, 113.5, 111.0, 113.0)   # green bounce, entry 113.0, swing 108.5, SL 108.45
+    bars[53] = (110.5, 111.0, 108.4, 110.2)   # initial SL hit @108.45 (SL checked before trail)
     return _make_df(bars)
 
 
@@ -159,18 +160,18 @@ class TestFullLifecycle(unittest.TestCase):
         t = self.trades[1]
         self.assertEqual(t.gap_date, self.d[50])
         self.assertEqual(t.touch_date, self.d[51])
-        self.assertEqual(t.touch_ema, "EMA9")
+        self.assertEqual(t.touch_ema, "EMA9/EMA15")      # v2 deep touch
         self.assertEqual(t.entry_date, self.d[52])
         self.assertEqual(t.entry_price, 113.0)
-        self.assertEqual(t.swing_low, 110.0)
-        self.assertEqual(t.sl_price, 109.95)
-        # i53 both hits the SL (low 109.9) and closes below EMA9 — SL check wins
+        self.assertEqual(t.swing_low, 108.5)
+        self.assertEqual(t.sl_price, 108.45)
+        # i53 both hits the SL (low 108.4) and closes below EMA9 — SL check wins
         self.assertEqual(t.ema_break_date, "-")
         self.assertEqual(t.sl_move_date, "-")
         self.assertEqual(t.sl_date, self.d[53])
-        self.assertEqual(t.exit_price, 109.95)
+        self.assertEqual(t.exit_price, 108.45)
         self.assertEqual(t.outcome, "SL_HIT")
-        self.assertAlmostEqual(t.return_pct, -2.70, places=2)
+        self.assertAlmostEqual(t.return_pct, -4.03, places=2)
 
     def test_trade2_precedes_trade1_exit(self) -> None:
         self.assertLess(
@@ -183,8 +184,8 @@ class TestEntryAndStopRules(unittest.TestCase):
     def test_same_day_touch_and_bounce_enters_that_close(self) -> None:
         bars = [FLAT] * 44
         bars[40] = (106.0, 108.0, 105.5, 107.0)
-        bars[41] = (102.5, 104.5, 101.5, 104.0)   # pierces EMA9 and closes green above it
-        bars[42] = (101.0, 102.0, 100.9, 101.4)   # opens below the SL -> exit at open
+        bars[41] = (102.5, 104.5, 101.0, 104.0)   # deep-pierces EMA9+EMA15, closes green above EMA9
+        bars[42] = (100.5, 102.0, 100.4, 101.4)   # opens below the SL -> exit at open
         df = _make_df(bars)
         d = [ts.strftime("%Y-%m-%d") for ts in df.index]
         trades = _run(df)
@@ -194,10 +195,11 @@ class TestEntryAndStopRules(unittest.TestCase):
         self.assertEqual(t.bounce_date, d[41])
         self.assertEqual(t.entry_date, d[41])
         self.assertEqual(t.entry_price, 104.0)          # Rule 6: fill at bounce close
-        self.assertEqual(t.swing_low, 101.5)
-        self.assertEqual(t.sl_price, 101.45)            # 101.5 * 0.9998 floored to tick
+        self.assertEqual(t.touch_ema, "EMA9/EMA15")    # deep touch (both lines)
+        self.assertEqual(t.swing_low, 101.0)
+        self.assertEqual(t.sl_price, 100.95)            # 101.0 * 0.9998 floored to tick
         self.assertEqual(t.outcome, "SL_HIT")
-        self.assertEqual(t.exit_price, 101.0)           # gap-down exit fills at the open
+        self.assertEqual(t.exit_price, 100.5)           # gap-down exit fills at the open
 
     def test_no_touch_within_wait_window_means_no_trade(self) -> None:
         bars = [FLAT] * 55
@@ -255,6 +257,91 @@ class TestEntryAndStopRules(unittest.TestCase):
         self.assertEqual(_run(_make_df(bars), cfg={}), [])
 
 
+class TestV2SignalGates(unittest.TestCase):
+    """v2 optimization gates: gap band [5,8], wait<=6, deep (BOTH-EMA) touch, risk band."""
+
+    def _base(self, gap_bar, touch_bar, bounce_bar, tail=None):
+        bars = [FLAT] * 44
+        bars[40] = gap_bar
+        bars[41] = touch_bar
+        bars[42] = bounce_bar if bounce_bar else (104.5, 105.0, 103.8, 104.2)
+        bars[43] = tail if tail else (104.2, 104.8, 104.0, 104.5)
+        return bars
+
+    def test_blowoff_gap_above_8pct_rejected(self) -> None:
+        # open +9% (blow-off), close +7% — fails the v2 max_gap_pct cap
+        bars = self._base(
+            gap_bar=(109.0, 110.0, 106.5, 107.0),
+            touch_bar=(106.0, 106.5, 101.3, 105.0),
+            bounce_bar=(104.5, 105.5, 104.2, 105.0),
+        )
+        self.assertEqual(_run(_make_df(bars)), [])
+
+    def test_blowoff_gap_taken_when_cap_raised(self) -> None:
+        cfg = _cfg()
+        cfg["gap_pullback"] = dict(cfg["gap_pullback"], max_gap_pct=15.0)
+        bars = self._base(
+            gap_bar=(109.0, 110.0, 106.5, 107.0),
+            touch_bar=(106.0, 106.5, 101.3, 105.0),
+            bounce_bar=(104.5, 105.5, 104.2, 105.0),
+        )
+        trades = _run(_make_df(bars), cfg=cfg)
+        self.assertEqual(len(trades), 1)
+        self.assertAlmostEqual(trades[0].gap_open_pct, 9.0, places=1)
+
+    def test_shallow_ema9_only_touch_rejected(self) -> None:
+        # Low reaches EMA9 (101.92) but NOT EMA15 (101.27) — shallow kiss
+        bars = self._base(
+            gap_bar=(106.0, 108.0, 105.5, 107.0),
+            touch_bar=(102.5, 104.5, 101.5, 104.0),
+            bounce_bar=(104.5, 105.0, 103.8, 104.2),
+        )
+        self.assertEqual(_run(_make_df(bars)), [])
+
+    def test_shallow_touch_taken_when_deep_touch_disabled(self) -> None:
+        cfg = _cfg()
+        cfg["gap_pullback"] = dict(cfg["gap_pullback"], require_both_ema_touch=False)
+        bars = self._base(
+            gap_bar=(106.0, 108.0, 105.5, 107.0),
+            touch_bar=(102.5, 104.5, 101.5, 104.0),
+            bounce_bar=(104.5, 105.0, 103.8, 104.2),
+        )
+        trades = _run(_make_df(bars), cfg=cfg)
+        self.assertEqual(len(trades), 1)
+        self.assertEqual(trades[0].touch_ema, "EMA9")
+
+    def test_wait_window_six_sessions(self) -> None:
+        # Bounce on session 7 after the gap must be rejected under max_wait_days=6
+        bars = [FLAT] * 52
+        bars[40] = (106.0, 108.0, 105.5, 107.0)      # gap
+        bars[41] = (106.0, 106.5, 101.3, 105.0)      # deep touch day 1
+        for i in range(42, 47):                       # sessions 2-6: only red candles
+            prev = bars[i - 1][3]
+            bars[i] = (prev + 0.6, prev + 0.8, prev - 0.4, prev - 0.2)
+        last = bars[46][3]
+        bars[47] = (last - 0.3, last + 1.2, last - 0.5, last + 1.0)  # session 7: first green bounce
+        self.assertEqual(_run(_make_df(bars)), [])
+
+    def test_risk_band_gates(self) -> None:
+        # Swing low 96 vs entry 105 -> initial risk 8.6% (>6%)
+        bars = self._base(
+            gap_bar=(106.0, 108.0, 105.5, 107.0),
+            touch_bar=(106.0, 106.5, 96.0, 105.0),    # deep pierce, very wide swing
+            bounce_bar=(103.5, 105.5, 103.2, 105.0),
+        )
+        default_trades = _run(_make_df(bars))
+        self.assertEqual(len(default_trades), 1)      # band off by default
+        self.assertGreater(default_trades[0].risk_pct, 6.0)
+
+        cfg = _cfg()
+        cfg["gap_pullback"] = dict(cfg["gap_pullback"], max_risk_pct=6.0)
+        self.assertEqual(_run(_make_df(bars), cfg=cfg), [])
+
+        cfg2 = _cfg()
+        cfg2["gap_pullback"] = dict(cfg2["gap_pullback"], min_risk_pct=9.0)
+        self.assertEqual(_run(_make_df(bars), cfg=cfg2), [])
+
+
 class TestUniversePriceGate(unittest.TestCase):
     """Stage-3 parity: signal-day close must sit inside universe.min_price..max_price."""
 
@@ -296,7 +383,7 @@ class TestFuzzInvariants(unittest.TestCase):
         rows = []
         for _ in range(n):
             if rng.random() < 0.06:
-                o = prev * (1.0 + rng.uniform(0.05, 0.15))   # gap-up open
+                o = prev * (1.0 + rng.uniform(0.05, 0.078))  # gap-up open inside the v2 [5,8] band
             else:
                 o = prev * (1.0 + rng.normal(0.0, 0.004))
             c = o * (1.0 + rng.normal(0.001, 0.02))
@@ -315,8 +402,9 @@ class TestFuzzInvariants(unittest.TestCase):
             trades = backtest_single_symbol("FUZZ", "Fuzz Ltd", df, cfg)
             total_trades += len(trades)
             for t in trades:
-                # Rules 2/3: signal thresholds
+                # Rules 2/3: signal thresholds (v2 band [5, 8])
                 self.assertGreaterEqual(t.gap_open_pct, 5.0)
+                self.assertLessEqual(t.gap_open_pct, 8.0)
                 self.assertGreaterEqual(t.gap_close_pct, 5.0)
                 # Rule 4: sequence + wait window
                 self.assertLess(pd.Timestamp(t.gap_date), pd.Timestamp(t.touch_date))
@@ -370,9 +458,9 @@ class TestSummaryKPIs(unittest.TestCase):
         self.assertEqual(s["sl_hits"], 1)
         self.assertEqual(s["ema_break_exits"], 1)
         self.assertEqual(s["win_rate_pct"], 50.0)
-        self.assertAlmostEqual(s["profit_factor"], 0.86, places=2)      # 2.33 / 2.70
-        self.assertAlmostEqual(s["net_profit_factor"], 0.71, places=2)  # 2.08 / 2.95
-        self.assertAlmostEqual(s["avg_return_pct"], -0.185, places=1)
+        self.assertAlmostEqual(s["profit_factor"], 0.58, places=2)      # 2.33 / 4.03
+        self.assertAlmostEqual(s["net_profit_factor"], 0.49, places=2)  # 2.08 / 4.28
+        self.assertAlmostEqual(s["avg_return_pct"], -0.85, places=1)
         self.assertEqual(len(s["equity_curve"]), 2)
         self.assertIn(trades[0].entry_date[:4], s["by_year"])
 
@@ -382,9 +470,13 @@ class TestRunnerWiring(unittest.TestCase):
         cfg = _cfg()
         g = cfg["gap_pullback"]
         self.assertEqual(g["min_gap_pct"], 5.0)
+        self.assertEqual(g["max_gap_pct"], 8.0)         # v2: blow-off gap cap
         self.assertEqual(g["min_close_gain_pct"], 5.0)
-        self.assertEqual(g["max_wait_days"], 10)
+        self.assertEqual(g["max_wait_days"], 6)         # v2: bounce must come within 6 sessions
+        self.assertTrue(g["require_both_ema_touch"])    # v2: deep pullback required
         self.assertEqual(g["sl_buffer_pct"], 0.02)      # literal 0.02% buffer
+        self.assertEqual(g["min_risk_pct"], 0.0)        # risk band off by default
+        self.assertEqual(g["max_risk_pct"], 0.0)
         self.assertEqual(g["ema_fast"], 9)
         self.assertEqual(g["ema_slow"], 15)
 

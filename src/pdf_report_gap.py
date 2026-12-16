@@ -66,12 +66,16 @@ def _outcome_style(outcome: str) -> tuple[str, str, str]:
 
 def _rules_label(meta: Dict[str, Any]) -> str:
     gap = meta.get("min_gap_pct", 5.0)
+    max_gap = meta.get("max_gap_pct", 8.0)
     cl = meta.get("min_close_gain_pct", 5.0)
-    wait = meta.get("max_wait_days", 10)
+    wait = meta.get("max_wait_days", 6)
     buf = meta.get("sl_buffer_pct", 0.02)
+    touch = "deep EMA9/15" if meta.get("require_both_ema_touch", True) else "EMA9/15"
+    # Kept terse on purpose: this string is drawn into fixed-width page headers
+    # (banner subtitle, fontsize 8.3) — verified to fit within the page width.
     return (
-        f"Gap ≥{gap:g}% + Close ≥{cl:g}% → EMA9/15 touch ≤{wait}d → EMA9-bounce entry → "
-        f"SL swing-low −{buf:g}% → trail on close < EMA9"
+        f"Gap {gap:g}–{max_gap:g}% + Close ≥{cl:g}% → {touch} touch ≤{wait}d → EMA9-bounce entry → "
+        f"SL swing-low −{buf:g}% → trail <EMA9"
     )
 
 
@@ -90,7 +94,7 @@ def _render_summary_page(
     _draw_header_banner(
         fig,
         f"NSE {meta.get('version', 'STAGE 3B GAP-UP EMA PULLBACK').upper()} — BACKTEST REPORT",
-        f"Window: {date_range} ({period_str})  |  Universe: {univ_str}  |  {_rules_label(meta)}",
+        f"Window: {date_range} ({period_str})  |  {univ_str}  |  {_rules_label(meta)}",
         f"Page 1 / {total_pages}",
     )
 
