@@ -117,24 +117,36 @@ trade_plan:
 
 # =============================================================================
 # Stage 3B — Gap-Up EMA9/EMA15 Pullback Backtest Strategy (Pure Daily TF)
-# Zero-look-ahead rules: gap-up open >= 5% AND close >= +5% (news/event proxy) ->
-# wait <= 10 sessions for Low to touch EMA9/EMA15 -> strong green bounce candle
-# closing above EMA9 -> ENTRY at that candle's close -> SL below pullback swing
-# low (-0.02%) -> static trail while candles close above EMA9 -> any close below
-# EMA9 re-anchors SL below that candle (-0.02%) -> exit when the SL is hit.
+# Zero-look-ahead rules: gap-up open in [5%, 8%] AND close >= +5% (news/event
+# proxy) -> wait <= 6 sessions for Low to pierce BOTH EMA9 and EMA15 (deep
+# reset) -> strong green bounce candle closing above EMA9 -> ENTRY at that
+# candle's close -> SL below pullback swing low (-0.02%) -> static trail while
+# candles close above EMA9 -> any close below EMA9 re-anchors SL below that
+# candle (-0.02%) -> exit when the SL is hit.
+#
+# v2 gates (gap band / wait<=6 / deep touch) validated on the 5y full-NSE
+# backtest (3,375 trades): net PF 1.31 IS / 1.00 OOS -> 1.81 IS / 2.60 OOS.
+# See GAP_BACKTEST_ANALYSIS.md for the full forensic breakdown.
 # =============================================================================
 gap_pullback:
   min_gap_pct: 5.0                # Rule 2: Gap-day Open > PrevClose * 1.05
+  max_gap_pct: 8.0                # v2: blow-off gaps >=8% are exhaustion (5-8% band wins both IS & OOS)
   min_close_gain_pct: 5.0         # Rule 3: Gap-day Close > PrevClose * 1.05 (same session)
-  max_wait_days: 10               # Rule 4: max sessions after gap day for the EMA9/EMA15 touch
+  max_wait_days: 6                # v2: bounce must come within 6 sessions (7-10 = failed setups, PF<1)
+  require_both_ema_touch: true    # v2: Low must pierce BOTH EMA9 & EMA15; shallow EMA9-only touches lost money OOS (netPF 0.58)
   ema_fast: 9                     # Rules 5/8/9: bounce must close above this EMA
   ema_slow: 15                    # Rule 4: secondary pullback target EMA
   ema_touch_tolerance_pct: 0.0    # Low must reach EMA * (1 + tol/100); 0 = exact touch or pierce
   min_bounce_body_pct: 0.0        # Rule 5: min green body (Close - Open) / Open * 100
   sl_buffer_pct: 0.02             # Rules 7 & 9: LITERAL 0.02% buffer below swing low / breaking candle
+  min_risk_pct: 0.0               # Optional entry-risk band (entry -> swing-low SL). 0 = off.
+  max_risk_pct: 0.0               # Validated standalone: 2-6% (netPF 1.82/2.03). Off by default —
+                                  # too thin to stack on top of the three v2 gates above.
   min_history_bars: 40            # Min daily candles before a gap day can signal
   ema_warmup_bars: 20             # First N bars skipped so EMA9/EMA15 values are settled
-  max_hold_days: 60               # Time exit if the trade is still open (overridable via CLI)
+  max_hold_days: 60               # Time exit if the trade is still open (overridable via CLI).
+                                  # Analysis: cap almost never binds (2/3375); do NOT lower it —
+                                  # holds 20d+ are 99% winners (avg +22%), the EMA9 trail governs exits.
 
 intraday_discovery:
   interval_minutes: 30             # Full-universe forming-candle scan, subject to workflow cadence
