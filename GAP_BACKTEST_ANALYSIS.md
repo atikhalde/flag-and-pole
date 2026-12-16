@@ -233,3 +233,77 @@ p75 +20.7% / p90 +30.6%, 55 winners ≥20%).
 - Implementation: `min_risk_pct 0.0 → 3.0` (config + engine default), runner meta/log/caption,
   PDF header label (+risk≥3%, width re-verified 0.939/0.948), README §row, tests
   (scenario rebuild for the 3% floor, gate-isolation overrides, config assertions).
+
+---
+
+# Update 3 — trade-by-trade audit of the v4 report (2026-12-17)
+
+**Source:** raw engine CSV `gap_pullback_trades_5y_2026-12-17.csv` (n=282, v4 gates live).
+**Tool:** `scripts/trade_audit.py` → `output/backtest/trade_audit_v4.txt` (full 178-winner
+table + invariants). **Verdict: no engine bug — all invariants hold.** The three report
+"issues" decompose as follows.
+
+## 10a. Issue 1 — losers worse than −10% ("why was the SL not booked?")
+
+Two mechanisms, 7 trades ≤ −10%:
+
+- **(a) No SL ceiling.** The v4 floor rejects stops <3% but had no cap: risk ran
+  3.00–**26.98%**. AUSOMENT booked exactly −26.98% — the stop worked, it was just a
+  quarter below entry (flash-crash wick in the swing window).
+- **(b) Gapped-through stops — 53/282 (19%) exits filled BELOW the stop** (engine exits at
+  the open when `open ≤ SL`; a gap cannot fill at the stop line). Among losses: 15 trades,
+  avg **−7.93% vs −3.92%** for clean fills, worst +15.2pp beyond the stop (OLECTRA
+  risk 8.85 → −17.66; TIMETECHNO risk 3.59 → −13.04). 3 of the 7 big losers share gap date
+  **2025-03-19** (18 positions open — systemic crash-day cluster).
+- Gap-through is honest market microstructure — **not fixable without falsifying fills.**
+
+### Cap replay on the v4 set (worst-side = min(IS≤2024, OOS≥2025) netPF)
+
+| rule | n | worst-side netPF | sum ret | worst trade | ≤−10% |
+|---|---|---|---|---|---|
+| no cap (v4) | 282 | 4.76 | +2203% | **−26.98%** | 7 |
+| cap ≤6% | 144 | **2.41 ✗** | +1157% | −13.04% | 1 |
+| cap ≤8% | 209 | **1.94 ✗** | +1571% | −16.13% | 2 |
+| cap ≤10% | 236 | **3.08 ✗** | +1751% | −17.66% | 3 |
+| cap ≤12% | 246 | 4.25 ✗ | +1866% | −17.66% | 4 |
+| cap ≤15% | 269 | 5.80 | +2128% | −17.66% | 5 |
+| **cap ≤25% (v5)** | **281** | **5.94 ↑** | **+2230% ↑** | **−17.66% ↑** | 6 |
+
+Tight caps fail exactly as on the v3 set (≤6%: 2.39 there / 2.41 here) — deep-SL trades are
+**net winners** (risk>10%: 46 trades, +451% total, 72% win). The natural distribution gap
+(largest risks: 20.3%, then 26.98%) isolates **one structural outlier**; a 25% ceiling
+removes it and improves every headline (worst-side 4.76 → 5.94). **Shipped as
+`max_risk_pct: 25.0` (v5).** Same-day exposure caps were tested too (keep K per gap-date)
+and **rejected**: worst-side collapses to 1.5–2.1 (the biggest cluster days are the best
+days — 2026-04-01: 98 trades, +1647%, 97% win).
+
+## 10b. Issue 2 — "+10% shown but never booked"
+
+171/282 (61%) touched +10%: **101 kept ≥+10%, 37 booked +5…10%, 23 booked 0…+5%,
+10 round-tripped to ≤0** (median giveback 11.7pp; worst: SUPRIYA +15.94 → −16.20).
+Mechanics (all by design):
+
+- **W1** the trail is STATIC while candles close above EMA9 — a fade above EMA9 never moves
+  the stop, the mark-up rides back to the initial SL;
+- **W2** the first close below EMA9 re-anchors to *just under that candle's low*
+  (`max(active, new)`) — when that candle is already below entry the ratchet locks nothing;
+- **W3** no TP by design — TP overlay **re-checked on the v4 set**: TP10 → worst-side 3.14,
+  TP15 → 3.71, TP20 → 3.99, TP30 → 4.78 vs **4.76 no-TP** (and TP30 would cut INDOTECH
+  +102.9% → +30%). The ≥10% winners are 101 trades carrying 2,314% of 2,662% gross (87%).
+
+## 10c. Issue 3 — all winning trades checked
+
+All 178 winners verified: `mfe ≥ ret`, never `SL_HIT`, **never exited below the initial SL**
+(37 winners exit below a *ratcheted* trail stop via gap-through but stay above entry —
+min +0.72%), floor/ceiling/DOW/wait/price gates hold, dates and holds sane. One accounting
+fix shipped: **MFE no longer counts the entry bar's High** (it printed before the close fill
+— never attainable).
+
+## 10d. Fixes shipped (v5)
+
+1. `max_risk_pct: 0.0 → 25.0` — tail ceiling (config + engine default + runner meta/log +
+   Telegram caption + PDF label, width re-verified) with the replay table above as evidence.
+2. Report transparency: PDF trade table gains an **MFE %** column; KPI cards now show
+   **Gapped exits (count/%)** and **≥+10% kept x/y**; Telegram caption reports both —
+   the report itself now answers "why wasn't the SL/ profit booked".
+3. `scripts/trade_audit.py` — permanent per-report invariant audit (re-run on every CSV).

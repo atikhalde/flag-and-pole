@@ -147,9 +147,12 @@ gap_pullback:
                                   # entry — the whipsaw zone (win 36%, 49% SL-hit, avg 0.93R).
                                   # A10 on the v3 report: worst-side netPF 4.23 -> 4.92, win
                                   # 54.4% -> 63.8%, avg net +5.93% -> +7.33% (keeps 84% of trades).
-  max_risk_pct: 0.0               # Optional SL CAP (0 = off). Evidence: a <=6% cap FAILS on the
-                                  # v3 set (min netPF 4.23 -> 2.39, win floor 54.4 -> 34.9) —
-                                  # risk 3-6% trades are the good ones, not the bad ones.
+  max_risk_pct: 25.0              # v5 TAIL CEILING: reject swing-low stops >25% below entry —
+                                  # structural outliers (flash-crash wicks); the only trade above
+                                  # it lost -26.98%. Tight caps FAIL on the v4 set: <=6/8/10%
+                                  # drop the worst-side netPF 4.76 -> 2.41/1.94/3.08, while the
+                                  # 25% ceiling (natural gap after the 20.3% next-largest risk)
+                                  # lifts it 4.76 -> 5.94 and trims the worst loss to -17.66%.
   min_history_bars: 40            # Min daily candles before a gap day can signal
   ema_warmup_bars: 20             # First N bars skipped so EMA9/EMA15 values are settled
   max_hold_days: 60               # Time exit if the trade is still open (overridable via CLI).
