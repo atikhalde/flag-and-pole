@@ -22,24 +22,42 @@ def load_config(config_path: str | Path | None = None) -> Dict[str, Any]:
     cfg["universe"]["fallback_csv_abs"] = str(REPO_ROOT / cfg["universe"]["fallback_csv_path"])
     cfg["universe"]["custom_watchlist_abs"] = str(REPO_ROOT / cfg["universe"]["custom_watchlist_path"])
 
-    # Runtime secrets from environment (supports primary Bot #1 + optional Bot #2)
+    # Runtime secrets from environment.
+    # Supports primary Bot #1 (unsuffixed env vars) plus optional broadcast
+    # bots #2..#N using the _2, _3, ... suffixes (Bot #3 included).
     bot1_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     bot1_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     bot2_token = os.environ.get("TELEGRAM_BOT_TOKEN_2", "").strip()
     bot2_chat = os.environ.get("TELEGRAM_CHAT_ID_2", "").strip()
+    bot3_token = os.environ.get("TELEGRAM_BOT_TOKEN_3", "").strip()
+    bot3_chat = os.environ.get("TELEGRAM_CHAT_ID_3", "").strip()
 
-    extra_targets = []
-    if bot2_chat:
-        # If TELEGRAM_BOT_TOKEN_2 is omitted, cleanly fall back to primary bot token for 2nd chat
-        eff_token2 = bot2_token or bot1_token
-        if eff_token2:
-            extra_targets.append((eff_token2, bot2_chat))
+    extra_targets: list[tuple[str, str]] = []
+    primary = (bot1_token, bot1_chat)
+    # Scan numbered bot slots so a gap (e.g. Bot #3 set without Bot #2) still works.
+    max_extra_bots = int(os.environ.get("TELEGRAM_MAX_BOTS", "10") or 10)
+    for slot in range(2, max_extra_bots + 1):
+        slot_token = os.environ.get(f"TELEGRAM_BOT_TOKEN_{slot}", "").strip()
+        slot_chat = os.environ.get(f"TELEGRAM_CHAT_ID_{slot}", "").strip()
+        if not slot_chat:
+            continue
+        # If a bot token is omitted, cleanly fall back to the primary bot token
+        # so the extra chat still receives alerts.
+        eff_token = slot_token or bot1_token
+        if not eff_token:
+            continue
+        target = (eff_token, slot_chat)
+        if target == primary or target in extra_targets:
+            continue
+        extra_targets.append(target)
 
     cfg["runtime"] = {
         "telegram_bot_token": bot1_token,
         "telegram_chat_id": bot1_chat,
         "telegram_bot_token_2": bot2_token,
         "telegram_chat_id_2": bot2_chat,
+        "telegram_bot_token_3": bot3_token,
+        "telegram_chat_id_3": bot3_chat,
         "telegram_extra_targets": extra_targets,
         "state_dir": str(REPO_ROOT / "state"),
         "charts_dir": str(REPO_ROOT / "output" / "charts"),
