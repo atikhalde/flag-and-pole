@@ -351,7 +351,8 @@ cap) the best holding period, or does a shorter/longer fixed horizon do better?
   the worst-side netPF, lower `gap_pullback.max_hold_days` to that N (it costs
   nothing to implement — `max_hold_days` is already respected by the EOD/live
   scanners through `_simulate_forward`).
-- **`Current rules`** is the reference (60-session cap).
+- **`Current rules`** is the reference (at the time of Update 4: 60-session cap;
+  after v6 the realized engine itself is the 15-session cap — see Update 5).
 - A row only "wins" if its **worst-side netPF** (min of IS and OOS) beats the
   current rules; otherwise keep the current rule. The study is printed with every
   report so the answer refreshes with each new backtest (same IS/OOS discipline
@@ -455,3 +456,16 @@ python scripts/horizon_study.py --csv output/backtest/gap_pullback_trades_5y_<da
 The study is re-computed on every Stage-3B report (`summary["horizon_study"]`,
 PDF page 2) so if a future dataset pushes another cap ahead on the worst-side
 netPF, the verdict flips without a code change.
+
+## Validation after shipping v6 (same CI workflow, re-run)
+
+The push-triggered `horizon_study.yml` re-ran the 5y v5-set backtest with
+`max_hold_days: 15`. The realized `Current rules — EMA9 trail` row is now
+**identical to the pre-registered prediction**: n=272, win 63.6%, netPF 6.67,
+avg net +8.60%, avg hold 10.7d, net%/d +0.804, IS 5.80 / OOS 7.01,
+worst-side avg +7.63% (₹1L net 998,839, DD −17.4%). The `Trail + 30/50/60d`
+rows collapse onto the realized row (the 15d cap binds first), while the
+`Trail + 5d` row is still materially worse (netPF 5.55) — i.e. the study is
+self-consistent and the chosen cap is the realized rule.
+Committed as `output/backtest/horizon_study_5y.txt`; the pre-v6 study is kept
+as `output/backtest/horizon_study_5y_v5.txt`.
