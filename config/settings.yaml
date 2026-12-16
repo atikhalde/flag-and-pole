@@ -131,9 +131,13 @@ trade_plan:
 gap_pullback:
   min_gap_pct: 5.0                # Rule 2: Gap-day Open > PrevClose * 1.05
   max_gap_pct: 8.0                # v2: blow-off gaps >=8% are exhaustion (5-8% band wins both IS & OOS)
+  allowed_gap_dows: [Mon, Wed]    # v3: Tue/Thu/Fri gap days are weak on BOTH sides (OOS netPF <=0.50);
+                                  # Mon+Wed validated IS 3.03 / OOS 3.07 netPF (n 178/426). [] = all days.
   min_close_gain_pct: 5.0         # Rule 3: Gap-day Close > PrevClose * 1.05 (same session)
-  max_wait_days: 6                # v2: bounce must come within 6 sessions (7-10 = failed setups, PF<1)
+  max_wait_days: 4                # v3: bounce within 4 sessions (6-7 = dead zone netPF 0.95; v2 had 6)
   require_both_ema_touch: true    # v2: Low must pierce BOTH EMA9 & EMA15; shallow EMA9-only touches lost money OOS (netPF 0.58)
+  min_entry_price: 100.0          # v3: entry (bounce close) price band — INR 100-2000 validated both sides
+  max_entry_price: 2000.0         # (0 disables the respective side); penny <100 IS netPF 0.86, >2k too thin
   ema_fast: 9                     # Rules 5/8/9: bounce must close above this EMA
   ema_slow: 15                    # Rule 4: secondary pullback target EMA
   ema_touch_tolerance_pct: 0.0    # Low must reach EMA * (1 + tol/100); 0 = exact touch or pierce

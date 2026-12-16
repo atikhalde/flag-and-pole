@@ -136,7 +136,7 @@ def run_gap_backtest(
 
     logger.info(
         "Stage 3B Gap-Up EMA Pullback Backtest starting | Period=%s (%s -> %s, warmup from %s) | Symbols=%d | "
-        "Gap=%.1f-%.1f%% Close>=%.1f%% Wait<=%dd DeepTouch=%s SL Buffer=%.3g%%",
+        "Gap=%.1f-%.1f%% Close>=%.1f%% Wait<=%dd DOW=%s Entry=%.0f-%.0f DeepTouch=%s SL Buffer=%.3g%%",
         period,
         eff_start,
         eff_end,
@@ -145,7 +145,10 @@ def run_gap_backtest(
         float(g_cfg.get("min_gap_pct", 5.0)),
         float(g_cfg.get("max_gap_pct", 8.0)),
         float(g_cfg.get("min_close_gain_pct", 5.0)),
-        int(g_cfg.get("max_wait_days", 6)),
+        int(g_cfg.get("max_wait_days", 4)),
+        "/".join(str(d) for d in g_cfg.get("allowed_gap_dows", ["Mon", "Wed"])) or "any",
+        float(g_cfg.get("min_entry_price", 100.0)),
+        float(g_cfg.get("max_entry_price", 2000.0)),
         bool(g_cfg.get("require_both_ema_touch", True)),
         float(g_cfg.get("sl_buffer_pct", 0.02)),
     )
@@ -252,9 +255,12 @@ def run_gap_backtest(
         "version": "Stage 3B Gap-Up EMA Pullback",
         "min_gap_pct": float(g_cfg.get("min_gap_pct", 5.0)),
         "max_gap_pct": float(g_cfg.get("max_gap_pct", 8.0)),
+        "allowed_gap_dows": list(g_cfg.get("allowed_gap_dows", ["Mon", "Wed"])),
         "min_close_gain_pct": float(g_cfg.get("min_close_gain_pct", 5.0)),
-        "max_wait_days": int(g_cfg.get("max_wait_days", 6)),
+        "max_wait_days": int(g_cfg.get("max_wait_days", 4)),
         "require_both_ema_touch": bool(g_cfg.get("require_both_ema_touch", True)),
+        "min_entry_price": float(g_cfg.get("min_entry_price", 100.0)),
+        "max_entry_price": float(g_cfg.get("max_entry_price", 2000.0)),
         "sl_buffer_pct": float(g_cfg.get("sl_buffer_pct", 0.02)),
         "date_from": eff_start,
         "date_to": eff_end,
@@ -280,8 +286,10 @@ def run_gap_backtest(
         caption = (
             f"📊 <b>NSE STAGE 3B GAP-UP EMA PULLBACK BACKTEST ({period.upper()})</b>\n"
             f"📅 {eff_start} → {eff_end} | 🔎 Scanned: <b>{len(daily_map)}</b> NSE stocks\n"
-            f"🛡 Rules (v2): <b>Gap {meta['min_gap_pct']:g}–{meta['max_gap_pct']:g}% + "
-            f"Close ≥{meta['min_close_gain_pct']:g}% → "
+            f"🛡 Rules (v3): <b>Gap {meta['min_gap_pct']:g}–{meta['max_gap_pct']:g}% on "
+            f"{'/'.join(meta.get('allowed_gap_dows', ['Mon', 'Wed'])) or 'any day'} + "
+            f"Close ≥{meta['min_close_gain_pct']:g}% → entry ₹{meta['min_entry_price']:g}–"
+            f"{meta['max_entry_price']:g} → "
             f"{'Deep ' if meta['require_both_ema_touch'] else ''}EMA9/15 touch ≤{meta['max_wait_days']}d → "
             f"EMA9 bounce entry → Swing-Low SL −{meta['sl_buffer_pct']:g}% "
             f"→ trail on close &lt; EMA9</b>\n\n"

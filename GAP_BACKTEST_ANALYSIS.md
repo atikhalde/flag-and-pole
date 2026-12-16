@@ -163,7 +163,14 @@ The predicted uplift materialized on real re-simulation (predicted IS 1.81 — a
 - **Holding days:** money is made ≥12d (win 90–100%); hold ≤7d = the loss zone
   (win 0–7%) — an *outcome*, not a filter: never time-exit early, keep `max_hold_days: 60`.
 
-### 8d. Caveats
+### 8d. Implementation (F1 — user-selected)
+
+The F1 package is implemented as config-driven gates:
+`allowed_gap_dows: [Mon, Wed]` + `max_wait_days: 4` + `min/max_entry_price: 100/2000`
+(`config/settings.yaml`, engine defaults in `src/gap_backtester.py`, docs/labels in the
+runner + PDF header). Risk band stays OFF (`0.0`), TP stays absent, trail/hold unchanged.
+
+### 8e. Caveats
 
 1. Multiple comparisons: 526 combos screened — trust the dense clusters + simple rules
    (F2, F8), not the single top cell.

@@ -310,17 +310,22 @@ class TestV2SignalGates(unittest.TestCase):
         self.assertEqual(len(trades), 1)
         self.assertEqual(trades[0].touch_ema, "EMA9")
 
-    def test_wait_window_six_sessions(self) -> None:
-        # Bounce on session 7 after the gap must be rejected under max_wait_days=6
-        bars = [FLAT] * 52
-        bars[40] = (106.0, 108.0, 105.5, 107.0)      # gap
-        bars[41] = (106.0, 106.5, 101.3, 105.0)      # deep touch day 1
-        for i in range(42, 47):                       # sessions 2-6: only red candles
-            prev = bars[i - 1][3]
-            bars[i] = (prev + 0.6, prev + 0.8, prev - 0.4, prev - 0.2)
-        last = bars[46][3]
-        bars[47] = (last - 0.3, last + 1.2, last - 0.5, last + 1.0)  # session 7: first green bounce
-        self.assertEqual(_run(_make_df(bars)), [])
+    def test_wait_window_four_sessions(self) -> None:
+        # Bounce on session 5 after the gap must be rejected under max_wait_days=4,
+        # and the same setup with the bounce on session 4 must be taken.
+        def _build(bounce_at: int):
+            bars = [FLAT] * 52
+            bars[40] = (106.0, 108.0, 105.5, 107.0)  # gap (Monday, start=2024-01-01)
+            bars[41] = (106.0, 106.5, 101.3, 105.0)  # deep touch day 1
+            for i in range(42, bounce_at):            # red candles until the bounce
+                prev = bars[i - 1][3]
+                bars[i] = (prev + 0.6, prev + 0.8, prev - 0.4, prev - 0.2)
+            last = bars[bounce_at - 1][3]
+            bars[bounce_at] = (last - 0.3, last + 1.2, last - 0.5, last + 1.0)
+            return bars
+
+        self.assertEqual(_run(_make_df(_build(45))), [])   # session 5 bounce -> rejected
+        self.assertEqual(len(_run(_make_df(_build(44)))), 1)  # session 4 bounce -> taken
 
     def test_risk_band_gates(self) -> None:
         # Swing low 96 vs entry 105 -> initial risk 8.6% (>6%)
@@ -342,6 +347,54 @@ class TestV2SignalGates(unittest.TestCase):
         self.assertEqual(_run(_make_df(bars), cfg=cfg2), [])
 
 
+class TestV3EdgeGates(unittest.TestCase):
+    """v3 edge gates: gap-day weekday {Mon,Wed}, wait<=4, entry price INR 100-2000."""
+
+    @staticmethod
+    def _bars():
+        # Same-day-touch setup (gap idx40, deep touch + bounce idx41, exit idx42)
+        bars = [FLAT] * 44
+        bars[40] = (106.0, 108.0, 105.5, 107.0)
+        bars[41] = (102.5, 104.5, 101.0, 104.0)
+        bars[42] = (100.5, 102.0, 100.4, 101.4)
+        return bars
+
+    def test_tuesday_gap_rejected_by_dow_gate(self) -> None:
+        # start=2024-01-02 (Tue) -> gap bar at idx40 lands on a Tuesday
+        self.assertEqual(_run(_make_df(self._bars(), start="2024-01-02")), [])
+
+    def test_tuesday_gap_taken_when_dow_gate_overridden(self) -> None:
+        cfg = _cfg()
+        cfg["gap_pullback"] = dict(cfg["gap_pullback"], allowed_gap_dows=["Tue"])
+        trades = _run(_make_df(self._bars(), start="2024-01-02"), cfg=cfg)
+        self.assertEqual(len(trades), 1)
+
+    def test_wednesday_gap_allowed_by_default(self) -> None:
+        # start=2024-01-03 (Wed) -> gap bar at idx40 lands on a Wednesday
+        trades = _run(_make_df(self._bars(), start="2024-01-03"))
+        self.assertEqual(len(trades), 1)
+
+    def test_entry_below_min_price_rejected(self) -> None:
+        # Same geometry scaled x0.5 -> entry 52 (below min_entry_price 100);
+        # gap-day close 53.5 stays above universe.min_price 50 so the v3
+        # entry band is the gate under test.
+        bars = [(o * 0.5, h * 0.5, l * 0.5, c * 0.5) for o, h, l, c in self._bars()]
+        self.assertEqual(_run(_make_df(bars)), [])
+
+    def test_entry_price_band_can_be_widened(self) -> None:
+        cfg = _cfg()
+        cfg["gap_pullback"] = dict(cfg["gap_pullback"], min_entry_price=0.0, max_entry_price=0.0)
+        bars = [(o * 0.5, h * 0.5, l * 0.5, c * 0.5) for o, h, l, c in self._bars()]
+        trades = _run(_make_df(bars), cfg=cfg)
+        self.assertEqual(len(trades), 1)
+        self.assertAlmostEqual(trades[0].entry_price, 52.0, places=2)
+
+    def test_entry_above_max_price_rejected(self) -> None:
+        cfg = _cfg()
+        cfg["gap_pullback"] = dict(cfg["gap_pullback"], min_entry_price=0.0, max_entry_price=103.0)
+        self.assertEqual(_run(_make_df(self._bars()), cfg=cfg), [])  # entry 104 > 103
+
+
 class TestUniversePriceGate(unittest.TestCase):
     """Stage-3 parity: signal-day close must sit inside universe.min_price..max_price."""
 
@@ -361,6 +414,8 @@ class TestUniversePriceGate(unittest.TestCase):
     def test_price_gate_can_be_disabled_for_tests(self) -> None:
         cfg = _cfg()
         cfg["universe"] = dict(cfg["universe"], min_price=0.0, max_price=1e9)
+        # also disable the v3 entry-price band so only the universe gate is under test
+        cfg["gap_pullback"] = dict(cfg["gap_pullback"], min_entry_price=0.0, max_entry_price=0.0)
         bars = [(o * 0.1, h * 0.1, l * 0.1, c * 0.1) for o, h, l, c in self._bars()]
         trades = _run(_make_df(bars), cfg=cfg)
         self.assertEqual(len(trades), 1)
@@ -396,6 +451,14 @@ class TestFuzzInvariants(unittest.TestCase):
 
     def test_random_walks_produce_structurally_valid_trades(self) -> None:
         cfg = _cfg()
+        # fuzz exercises the signal/exit mechanics, not the v3 gate set:
+        # allow every gap-day weekday and disable the entry price band
+        cfg["gap_pullback"] = dict(
+            cfg["gap_pullback"],
+            allowed_gap_dows=[],
+            min_entry_price=0.0,
+            max_entry_price=0.0,
+        )
         total_trades = 0
         for seed in (7, 21, 99):
             df = self._random_df(seed)
@@ -472,7 +535,10 @@ class TestRunnerWiring(unittest.TestCase):
         self.assertEqual(g["min_gap_pct"], 5.0)
         self.assertEqual(g["max_gap_pct"], 8.0)         # v2: blow-off gap cap
         self.assertEqual(g["min_close_gain_pct"], 5.0)
-        self.assertEqual(g["max_wait_days"], 6)         # v2: bounce must come within 6 sessions
+        self.assertEqual(g["max_wait_days"], 4)         # v3: bounce within 4 sessions
+        self.assertEqual(g["allowed_gap_dows"], ["Mon", "Wed"])  # v3: gap-day weekday gate
+        self.assertEqual(g["min_entry_price"], 100.0)   # v3: entry price band
+        self.assertEqual(g["max_entry_price"], 2000.0)
         self.assertTrue(g["require_both_ema_touch"])    # v2: deep pullback required
         self.assertEqual(g["sl_buffer_pct"], 0.02)      # literal 0.02% buffer
         self.assertEqual(g["min_risk_pct"], 0.0)        # risk band off by default
