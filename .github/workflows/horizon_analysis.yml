@@ -1,7 +1,8 @@
 # Stage-3B trade horizon + TP-ladder analysis (3 configs, one shared fetch).
-# Dispatch-only: run manually from the Actions tab (or `gh workflow run`).
-# Commits output/backtest/horizon_analysis_*.{json,md} back to the REF it was
-# dispatched on, so dispatching on a feature branch keeps main untouched.
+# Triggers: workflow_dispatch (manual) OR a push that touches the analysis
+# code/workflow itself (the sandbox's app token cannot create dispatches).
+# Commits output/backtest/horizon_analysis_*.{json,md} back to the REF the run
+# happened on — outputs are NOT in the push paths filter, so no loop.
 name: Stage 3B - Trade Horizon & Edge Analysis
 
 on:
@@ -19,6 +20,14 @@ on:
         description: "Cap universe (0 = full)"
         required: false
         default: "0"
+  push:
+    branches:
+      - main
+      - 'arena/**'
+    paths:
+      - scripts/trade_horizon_analysis.py
+      - src/horizon_analysis.py
+      - .github/workflows/horizon_analysis.yml
 
 permissions:
   contents: write
