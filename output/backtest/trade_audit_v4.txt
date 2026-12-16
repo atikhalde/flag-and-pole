@@ -1,0 +1,328 @@
+================================================================================================
+TRADE AUDIT — Gap-Up EMA9/15 Pullback, v4 gates (SL floor 3%), full CSV
+source: /tmp/arena-coding-uploads/gap_pullback_trades_5y_2026-12-17.csv   n=282
+================================================================================================
+
+## 0. Report integrity (every gate re-checked from the raw rows)
+  gap DOW            : {'Wed': 186, 'Mon': 96}  (allowed Mon/Wed)
+  wait_days          : min 1 max 4  (cap 4)
+  entry price        : 101.15 .. 1993.70  (band 100-2000)
+  risk_pct (SL dist) : min 3.00%  max 26.98%  (floor 3.0)
+  outcomes           : {'EMA_BREAK_EXIT': 254, 'SL_HIT': 27, 'OPEN': 1}
+  win/loss/flat      : 178/102/2  -> win rate 63.1% (flat counts as non-win)
+  return range       : -26.98% .. 102.89%
+  duplicate trades   : 0
+  INVARIANTS         : ALL HOLD
+
+================================================================================================
+## Q1. LOSERS <= -10% — was the SL booked?
+================================================================================================
+
+Engine stop mechanics (src/gap_backtester.py, simulate()):
+  * entry-day+1 onward, each candle is checked BEFORE anything else:
+      open  <= active_SL  -> exit AT THE OPEN (overnight gap through the stop)
+      low   <= active_SL  -> exit AT THE SL price (stop booked exactly)
+  * while every candle CLOSES above EMA9 the SL is STATIC at swing_low-0.02%
+  * first close below EMA9 re-anchors the SL just under that candle's low
+    (monotonic: max(active, new) — it only ever moves UP, never down)
+  => a loss can exceed the planned risk in exactly two ways:
+     (a) the initial SL itself was deep (swing low far below entry) —
+         the v4 floor rejects SL < 3% but there is NO CEILING:
+         risk_pct in this file runs 3.00% .. 26.98%
+     (b) the market gapped through the stop -> filled at the open, below SL
+
+  Trades closing <= -10%: 7
+  ----------------------------------------------------------------------
+  symbol       gap           entry  risk%       sl     exit    ret%  gap? out             hold
+  AUSOMENT     2022-02-07   106.75  26.98    77.95    77.95  -26.98     - EMA_BREAK_EXIT     3
+  OLECTRA      2025-03-19  1215.30   8.85  1107.75  1000.70  -17.66   YES EMA_BREAK_EXIT    10
+  SUPRIYA      2025-03-19   726.25  11.76   640.85   608.60  -16.20   YES EMA_BREAK_EXIT    10
+  IPRINGLTD    2026-09-30   143.67   6.07   134.95   120.50  -16.13   YES EMA_BREAK_EXIT     4
+  MIRZAINT     2022-02-14   167.70  17.11   139.00   143.00  -14.73     - EMA_BREAK_EXIT     6
+  ONEGLOBAL    2026-10-28   462.00  12.88   402.50   395.75  -14.34   YES EMA_BREAK_EXIT     3
+  TIMETECHNO   2025-03-19   191.48   3.59   184.60   166.50  -13.04   YES EMA_BREAK_EXIT    10
+
+  (a) initial risk > 10%: 46 trades (risk 10-27%!). avg ret 9.81% vs file avg 7.81%, win rate 72%
+       AUSOMENT(27.0%->-27.0%), DBL(20.3%->+20.3%), ANUP(18.6%->-4.3%), CANBK(18.5%->+0.0%), MIRZAINT(17.1%->-14.7%), ZUARIIND(17.1%->+26.9%), AMBUJACEM(16.6%->+8.0%), GAIL(16.6%->+2.4%), SCI(16.4%->+6.8%), LICHSGFIN(16.3%->+19.8%), GOCLCORP(16.2%->+19.8%), SIGNPOST(16.2%->+2.9%), MOTILALOFS(15.3%->+13.6%), KNAGRI(14.9%->-7.5%), PURVA(14.4%->-1.2%), PNCINFRA(14.0%->-9.4%), RCF(13.9%->+37.9%), HPL(13.8%->+10.8%), SIGMA(13.6%->-1.3%), INOXGREEN(13.6%->+3.9%), SILVERTUC(13.6%->+20.9%), SPECTRUM(13.5%->+11.8%), JSWENERGY(13.3%->+18.6%), ITDC(13.2%->+25.8%), NTPC(13.0%->+0.2%), ONEGLOBAL(12.9%->-14.3%), RISHABH(12.7%->-1.1%), MAHEPC(12.5%->+2.7%), SIMPLEXINF(12.4%->+33.4%), RKFORGE(12.4%->+31.4%), GEECEE(12.3%->+14.2%), GROBTEA(12.3%->-1.6%), JAICORPLTD(12.2%->+32.8%), EVERESTIND(12.2%->+13.1%), KRISHNADEF(12.1%->+35.5%), SVLL(12.0%->+5.3%), AGARIND(11.9%->-1.1%), BRIGADE(11.9%->+2.8%), SUPRIYA(11.8%->-16.2%), 63MOONS(11.2%->+30.6%), BANCOINDIA(11.1%->+7.4%), GMRP&UI(10.7%->+1.8%), EPACK(10.6%->+39.4%), PGEL(10.5%->+43.6%), TARC(10.2%->+5.2%), IOC(10.0%->+1.2%)
+  (b) gap-through exits (exit < active SL): 53/282 trades (19%) — avg extra loss beyond the stop 2.66pp, worst 15.20pp
+      gap-through on losers only: 15 of 102 losses; their avg loss -7.93% vs on-SL losses -3.92%
+  => 'SL not booked' = gap-through (b) for the extra-beyond-SL cases,
+     and a deep swing-low SL (a) for cases where the SL itself was >10% away.
+
+  Risk-band census (all 282):
+  band            n   win%  avg ret   avg R   sum ret
+  3-5%           97  57.7%    7.53%   1.81    730.0%
+  5-8%          112  64.3%    7.51%   1.24    841.1%
+  8-12%          37  67.6%    7.97%   0.82    295.0%
+  >12%           36  69.4%    9.35%   0.71    336.5%
+
+================================================================================================
+## Q2. TRADES THAT SHOWED >= +10% BUT DID NOT BOOK IT
+================================================================================================
+
+max_gain_pct = best mark-up (High) reached during the hold; return_pct = realised.
+Giveback = max_gain_pct - return_pct (pp).
+
+  Trades that touched +10%: 171/282 (61%)
+    of those, finished < +10%      : 70
+    ... finished < +5%             : 33
+    ... finished < +2%             : 22
+    ... finished FLAT or NEGATIVE  : 10  <-- full round-trip: +10% on paper, <=0 realised
+  median giveback of the +10% club: 11.7pp   (mean 13.2pp)
+
+  'gave +10% within 2-3 days' proxy (hold_days<=3 & mfe>=10): 1 trades
+    realised: avg -6.33%, booked <50% of the mark-up: 1, <=0: 1
+
+  WHY: the trail is STATIC above EMA9 (Rule 8). Mechanically a +10% can
+  evaporate three ways:
+    W1  price fades but every candle still CLOSES above EMA9 -> the stop
+        never moves; the whole mark-up rides back down to the initial SL
+    W2  first close below EMA9 comes when the candle's low is already
+        BELOW entry -> max(active, new) keeps the ORIGINAL swing SL
+        (the ratchet locks nothing) -> exit at the initial SL = round trip
+    W3  no take-profit by design: TP@10/20/30 tested on the v3 set and
+        all three LOWERED the worst-side PF (1.94/3.17/3.86 vs 4.23) —
+        the big winners (p75 +20.7%) are what pay for these givebacks
+
+  Outcome of the +10% club (how the mark-up resolved):
+    booked >= +10% (kept it)          : 101
+    booked +5..10%                    : 37
+    booked 0..+5%                     : 23
+    ended negative (round-trip)       : 10
+
+  Worst round-trips (touched +10%, closed <=0):
+  symbol          entry    mfe%    ret%  giveback  risk%  hold out            
+  SUPRIYA        726.25   15.94  -16.20     32.1p  11.76    10 EMA_BREAK_EXIT 
+  TIMETECHNO     191.48   14.21  -13.04     27.2p   3.59    10 EMA_BREAK_EXIT 
+  BSHSL          148.77   12.24   -6.33     18.6p   6.33     1 SL_HIT         
+  KRITI          104.65   15.62   -3.77     19.4p   6.35     5 EMA_BREAK_EXIT 
+  GANESHBE       119.86   11.63   -3.64     15.3p   3.64     5 SL_HIT         
+  SIGMA          230.90   13.47   -1.26     14.7p  13.62     8 EMA_BREAK_EXIT 
+  PURVA          215.99   13.29   -1.22     14.5p  14.37    18 EMA_BREAK_EXIT 
+  WELCORP        719.65   10.44   -1.13     11.6p   4.84     8 EMA_BREAK_EXIT 
+  GMRP&UI        117.38   10.66   -0.20     10.9p   3.77     7 EMA_BREAK_EXIT 
+  SCPL           591.65   13.92   -0.13     14.1p   5.16     7 EMA_BREAK_EXIT 
+
+  Largest givebacks of all:
+  symbol          entry    mfe%    ret%  giveback  hold out            
+  DSSL           879.90  118.75   66.43     52.3p    39 EMA_BREAK_EXIT 
+  KALYANIFRG     651.70   82.94   37.64     45.3p    18 EMA_BREAK_EXIT 
+  KALYANIFRG     432.85   68.03   30.50     37.5p    15 EMA_BREAK_EXIT 
+  KRISHNADEF     659.55   71.33   35.46     35.9p    20 EMA_BREAK_EXIT 
+  INDOTECH      1252.00  137.83  102.89     34.9p    29 EMA_BREAK_EXIT 
+  SUPRIYA        726.25   15.94  -16.20     32.1p    10 EMA_BREAK_EXIT 
+  TIMETECHNO     191.48   14.21  -13.04     27.2p    10 EMA_BREAK_EXIT 
+  STANLEY        132.53   42.61   15.90     26.7p    23 EMA_BREAK_EXIT 
+  AYE            103.86   52.13   26.56     25.6p    15 EMA_BREAK_EXIT 
+  JNKINDIA       327.95   23.49    0.63     22.9p     7 EMA_BREAK_EXIT 
+  AGI            502.95   38.78   16.20     22.6p    26 EMA_BREAK_EXIT 
+  APOLLO         197.13   71.36   49.34     22.0p    28 EMA_BREAK_EXIT 
+  MOBIKWIK       171.94   41.62   20.59     21.0p    20 EMA_BREAK_EXIT 
+  RCF            154.45   58.56   37.88     20.7p    29 EMA_BREAK_EXIT 
+  SCI            188.77   25.28    5.31     20.0p    20 EMA_BREAK_EXIT 
+
+================================================================================================
+## Q3. ALL 178 WINNING TRADES — checked one by one
+================================================================================================
+
+  [PASS] return_pct > 0
+  [PASS] exit_price > entry_price
+  [PASS] max_gain >= return (mfe invariant)
+  [PASS] outcome is EMA_BREAK_EXIT/TIME/OPEN (never SL_HIT)
+  [PASS] winners never exit below the INITIAL sl (gap-through may shave a ratcheted trail, still > entry — by design)
+  [PASS] risk_pct >= 3 (v4 floor)
+  [PASS] r_multiple > 0 and sign-consistent with return
+  [PASS] hold_days within [0, 60]
+  [PASS] exit_date >= entry_date
+
+  Winner profile: avg 14.96%  median 11.90%  avg R 2.50  avg hold 18.7d
+  by exit class: {'EMA_BREAK_EXIT': 178}
+  >= +10% winners: 101 (sum 2314% of total 2662% gross profit)
+
+  Full winner table (sorted by return):
+    # symbol       gap           entry    ret%      R    mfe%  risk%  hold brk        out            
+    1 INDOTECH     2026-04-01  1252.00  102.89  23.02  137.83   4.47    29 2026-04-07 EMA_BREAK_EXIT 
+    2 DSSL         2026-04-01   879.90   66.43  12.38  118.75   5.36    39 2026-06-01 EMA_BREAK_EXIT 
+    3 APOLLO       2026-04-01   197.13   49.34  12.50   71.36   3.95    28 2026-05-12 EMA_BREAK_EXIT 
+    4 PGEL         2024-06-03   258.18   43.58   4.15   57.95  10.51    27 2024-07-12 EMA_BREAK_EXIT 
+    5 GUJTHEM      2026-04-01   261.18   41.36   4.20   57.92   9.85    27 2026-05-12 EMA_BREAK_EXIT 
+    6 EPACK        2024-06-03   176.50   39.38   3.73   52.57  10.57    22 2024-07-05 EMA_BREAK_EXIT 
+    7 RCF          2024-06-03   154.45   37.88   2.72   58.56  13.92    29 2024-06-27 EMA_BREAK_EXIT 
+    8 KALYANIFRG   2026-08-12   651.70   37.64  11.05   82.94   3.41    18 2026-08-18 EMA_BREAK_EXIT 
+    9 KRISHNADEF   2024-06-03   659.55   35.46   2.93   71.33  12.09    20 2024-07-03 EMA_BREAK_EXIT 
+   10 PRAJIND      2024-06-03   535.30   34.10   3.51   41.59   9.72    26 2024-07-12 EMA_BREAK_EXIT 
+   11 VENUSPIPES   2026-04-01   984.85   34.00   7.45   47.83   4.56    25 2026-05-11 EMA_BREAK_EXIT 
+   12 SIMPLEXINF   2026-04-01   169.80   33.36   2.68   48.71  12.43    22 2026-05-07 EMA_BREAK_EXIT 
+   13 JAICORPLTD   2024-06-03   293.85   32.81   2.68   49.16  12.23    26 2024-06-27 EMA_BREAK_EXIT 
+   14 NITINSPIN    2026-04-01   377.20   31.81   4.85   44.47   6.56    34 2026-05-22 EMA_BREAK_EXIT 
+   15 RKFORGE      2024-06-03   698.10   31.43   2.53   43.02  12.42    23 2024-07-09 EMA_BREAK_EXIT 
+   16 PRECAM       2026-04-01   119.67   31.32   4.20   47.39   7.45    27 2026-05-12 EMA_BREAK_EXIT 
+   17 AIIL         2024-06-03   170.93   31.16   3.72   38.07   8.38    22 2024-06-19 EMA_BREAK_EXIT 
+   18 63MOONS      2026-04-01   547.40   30.65   2.73   42.49  11.23    21 2026-05-08 EMA_BREAK_EXIT 
+   19 GENUSPOWER   2026-04-01   233.49   30.58   5.58   45.19   5.48    26 2026-05-12 EMA_BREAK_EXIT 
+   20 KALYANIFRG   2024-06-05   432.85   30.50   5.52   68.03   5.52    15 2024-06-27 EMA_BREAK_EXIT 
+   21 MACPOWER     2026-04-01   890.50   30.25   4.91   40.37   6.16    26 2026-05-12 EMA_BREAK_EXIT 
+   22 IGARASHI     2026-04-01   304.25   29.47   3.84   45.37   7.67    27 2026-05-14 EMA_BREAK_EXIT 
+   23 ASHAPURMIN   2026-04-01   489.65   29.28   7.10   42.81   4.13    29 2026-05-12 EMA_BREAK_EXIT 
+   24 DEEPAKFERT   2026-04-01   992.75   27.90   5.78   37.44   4.83    25 2026-05-11 EMA_BREAK_EXIT 
+   25 TIMETECHNO   2025-05-12   173.55   27.34   6.33   33.62   4.32    33 2025-06-19 EMA_BREAK_EXIT 
+   26 ANGELONE     2026-04-01   240.85   27.07   5.24   37.11   5.17    19 2026-04-30 EMA_BREAK_EXIT 
+   27 ZUARIIND     2024-06-03   301.65   26.95   1.58   40.36  17.06    27 2024-07-15 EMA_BREAK_EXIT 
+   28 GROWW        2026-04-01   164.82   26.77   5.27   37.85   5.08    22 2026-05-06 EMA_BREAK_EXIT 
+   29 PROSTARM     2026-04-01   125.39   26.76   6.17   42.75   4.34    25 2026-05-11 EMA_BREAK_EXIT 
+   30 MIDHANI      2026-04-01   306.30   26.71   2.78   43.23   9.60    29 2026-05-12 EMA_BREAK_EXIT 
+   31 SOTL         2026-04-01   320.40   26.69   4.75   46.04   5.62    28 2026-04-30 EMA_BREAK_EXIT 
+   32 AYE          2026-04-08   103.86   26.56   4.37   52.13   6.08    15 2026-04-30 EMA_BREAK_EXIT 
+   33 SALZERELEC   2026-04-01   534.90   26.18   5.15   45.78   5.09    29 2026-04-24 EMA_BREAK_EXIT 
+   34 PATELRMART   2026-04-01   164.82   26.17   7.41   35.48   3.53    20 2026-05-04 EMA_BREAK_EXIT 
+   35 ITDC         2024-06-03   660.15   25.76   1.95   41.00  13.24    23 2024-07-09 EMA_BREAK_EXIT 
+   36 HGINFRA      2026-04-01   482.40   25.19   4.60   40.96   5.47    28 2026-04-30 EMA_BREAK_EXIT 
+   37 RAILTEL      2026-04-01   266.96   24.14   4.46   32.57   5.42    24 2026-04-24 EMA_BREAK_EXIT 
+   38 MINDTECK     2026-04-01   165.92   23.57   3.27   35.25   7.21    28 2026-04-30 EMA_BREAK_EXIT 
+   39 ENGINERSIN   2026-04-01   200.55   23.51   5.24   33.13   4.49    25 2026-05-11 EMA_BREAK_EXIT 
+   40 PITTIENG     2026-04-01   761.90   23.51   3.48   34.58   6.75    24 2026-05-11 EMA_BREAK_EXIT 
+   41 SURYODAY     2026-04-08   134.02   23.11   6.23   42.35   3.71    23 2026-05-15 EMA_BREAK_EXIT 
+   42 EMSLIMITED   2026-04-01   287.45   22.04   4.11   38.79   5.36    18 2026-04-29 EMA_BREAK_EXIT 
+   43 TATAINVEST   2026-04-01   583.60   21.85   4.62   30.61   4.73    24 2026-05-08 EMA_BREAK_EXIT 
+   44 HIKAL        2026-04-01   165.18   21.66   2.71   31.98   7.98    27 2026-04-24 EMA_BREAK_EXIT 
+   45 MOSCHIP      2026-04-08   173.44   21.05   6.65   36.47   3.17    21 2026-05-12 EMA_BREAK_EXIT 
+   46 SILVERTUC    2022-05-04   232.00   20.86   1.54   36.21  13.58    16 2022-05-27 EMA_BREAK_EXIT 
+   47 DPWIRES      2026-04-01   150.88   20.76   2.45   35.86   8.47    16 2026-04-29 EMA_BREAK_EXIT 
+   48 SHIVATEX     2026-04-01   137.97   20.71   5.04   32.64   4.11    24 2026-05-12 EMA_BREAK_EXIT 
+   49 MOBIKWIK     2026-04-01   171.94   20.59   3.16   41.62   6.51    20 2026-04-07 EMA_BREAK_EXIT 
+   50 DCAL         2026-04-01   150.72   20.39   2.76   29.28   7.38    23 2026-05-11 EMA_BREAK_EXIT 
+   51 DBL          2024-06-03   428.05   20.34   1.00   31.76  20.32    15 2024-06-27 EMA_BREAK_EXIT 
+   52 EUROPRATIK   2026-04-01   223.09   20.00   5.08   27.75   3.94    25 2026-04-06 EMA_BREAK_EXIT 
+   53 LICHSGFIN    2024-06-03   651.05   19.81   1.21   26.14  16.34    22 2024-07-08 EMA_BREAK_EXIT 
+   54 GOCLCORP     2026-03-25   269.65   19.80   1.22   28.96  16.24    25 2026-05-05 EMA_BREAK_EXIT 
+   55 GOACARBON    2026-04-08   332.45   19.66   4.20   34.76   4.68    23 2026-05-15 EMA_BREAK_EXIT 
+   56 VRAJ         2026-04-01   106.44   19.41   3.94   28.79   4.92    19 2026-04-30 EMA_BREAK_EXIT 
+   57 LORDSCHLO    2024-11-18   139.00   18.74   5.26   33.07   3.56    21 2024-12-20 EMA_BREAK_EXIT 
+   58 RAMAPHO      2026-04-01   113.68   18.71   3.47   29.18   5.39    14 2026-04-23 EMA_BREAK_EXIT 
+   59 JSWENERGY    2024-06-03   608.55   18.63   1.41   23.57  13.26    21 2024-07-04 EMA_BREAK_EXIT 
+   60 HPL          2026-04-01   297.50   18.49   3.05   32.29   6.07    25 2026-04-30 EMA_BREAK_EXIT 
+   61 RIIL         2026-04-01   667.60   18.30   5.02   26.45   3.65    24 2026-04-24 EMA_BREAK_EXIT 
+   62 SURAJEST     2025-05-12   305.90   18.08   2.77   30.34   6.52    35 2025-06-18 EMA_BREAK_EXIT 
+   63 INNOVANA     2023-01-04   254.50   17.88   3.36   37.33   5.32    14 2023-01-25 EMA_BREAK_EXIT 
+   64 IIFLCAPS     2026-04-01   265.14   17.64   2.70   27.48   6.52    17 2026-04-07 EMA_BREAK_EXIT 
+   65 AWHCL        2026-04-01   430.45   17.33   1.84   26.09   9.42    21 2026-04-24 EMA_BREAK_EXIT 
+   66 BFINVEST     2026-04-01   358.25   16.96   2.60   26.87   6.52    24 2026-05-11 EMA_BREAK_EXIT 
+   67 BALMLAWRIE   2026-04-01   160.83   16.89   3.45   24.04   4.90    25 2026-05-12 EMA_BREAK_EXIT 
+   68 GULFOILLUB   2024-08-07  1176.90   16.82   5.10   28.60   3.30    21 2024-09-06 EMA_BREAK_EXIT 
+   69 BOMDYEING    2026-04-01   102.93   16.34   3.38   35.52   4.84    26 2026-04-24 EMA_BREAK_EXIT 
+   70 SHK          2026-04-01   123.48   16.21   2.85   28.66   5.69    24 2026-04-24 EMA_BREAK_EXIT 
+   71 AGI          2026-04-01   502.95   16.20   3.70   38.78   4.38    26 2026-04-24 EMA_BREAK_EXIT 
+   72 STANLEY      2026-04-01   132.53   15.90   2.36   42.61   6.74    23 2026-04-09 EMA_BREAK_EXIT 
+   73 LOYALTEX     2023-04-03   598.10   15.84   1.97   28.76   8.06    24 2023-05-11 EMA_BREAK_EXIT 
+   74 ECOSMOBLTY   2026-04-01   118.72   15.82   2.28   30.37   6.92    18 2026-04-24 EMA_BREAK_EXIT 
+   75 ATULAUTO     2026-04-01   408.90   15.77   5.08   28.10   3.11    26 2026-05-12 EMA_BREAK_EXIT 
+   76 POLICYBZR    2024-08-07  1482.65   15.48   3.72   24.77   4.16    15 2024-09-03 EMA_BREAK_EXIT 
+   77 IONEXCHANG   2026-04-01   347.50   14.96   2.39   24.55   6.26    25 2026-04-29 EMA_BREAK_EXIT 
+   78 VIVIANA      2024-10-21   765.85   14.55   1.93   24.58   7.54    15 2024-10-29 EMA_BREAK_EXIT 
+   79 GEECEE       2026-04-01   256.74   14.22   1.15   24.11  12.34    16 2026-04-24 EMA_BREAK_EXIT 
+   80 RBZJEWEL     2026-04-01   122.81   13.96   1.59   24.91   8.76    14 2026-04-23 EMA_BREAK_EXIT 
+   81 GARUDA       2026-04-01   150.02   13.95   1.79   22.05   7.81    18 2026-04-24 EMA_BREAK_EXIT 
+   82 MOTILALOFS   2024-06-03   560.76   13.56   0.88   28.75  15.35    13 2024-06-24 EMA_BREAK_EXIT 
+   83 SHALBY       2026-04-01   139.40   13.49   3.58   23.39   3.77    27 2026-04-24 EMA_BREAK_EXIT 
+   84 WELINV       2025-03-05   692.55   13.13   2.90   29.93   4.52    14 2025-03-26 EMA_BREAK_EXIT 
+   85 EVERESTIND   2026-04-01   343.95   13.10   1.08   24.73  12.15    17 2026-04-07 EMA_BREAK_EXIT 
+   86 GNA          2026-04-01   381.35   12.26   2.09   22.46   5.86    16 2026-04-24 EMA_BREAK_EXIT 
+   87 TINNARUBR    2026-04-08   676.60   12.15   1.76   30.01   6.91    20 2026-05-12 EMA_BREAK_EXIT 
+   88 CEINSYS      2026-04-01   983.30   12.05   2.49   27.11   4.83    14 2026-04-23 EMA_BREAK_EXIT 
+   89 JWL          2026-04-01   256.61   11.94   3.05   20.26   3.92    25 2026-04-13 EMA_BREAK_EXIT 
+   90 AVANTEL      2026-04-01   134.09   11.87   3.36   21.02   3.53    15 2026-04-24 EMA_BREAK_EXIT 
+   91 SPECTRUM     2024-01-31  1543.60   11.82   0.87   22.96  13.53    15 2024-02-21 EMA_BREAK_EXIT 
+   92 SSWL         2026-04-01   189.25   11.57   2.13   18.20   5.44    14 2026-04-23 EMA_BREAK_EXIT 
+   93 DREDGECORP   2026-04-01   844.50   11.36   1.89   27.71   6.00    21 2026-04-07 EMA_BREAK_EXIT 
+   94 GANESHHOU    2026-04-08   614.40   11.22   1.45   19.84   7.71    30 2026-05-05 EMA_BREAK_EXIT 
+   95 SOLARWORLD   2026-04-08   182.38   10.99   1.49   26.06   7.36    23 2026-04-30 EMA_BREAK_EXIT 
+   96 DCBBANK      2026-04-01   170.66   10.78   1.49   20.65   7.21    16 2026-04-28 EMA_BREAK_EXIT 
+   97 HPL          2024-06-03   400.00   10.75   0.78   24.06  13.78    14 2024-06-26 EMA_BREAK_EXIT 
+   98 INDIGOPNTS   2026-04-01   767.60   10.38   1.69   16.73   6.16    20 2026-04-30 EMA_BREAK_EXIT 
+   99 SULA         2026-04-01   156.49   10.20   2.15   17.55   4.75    19 2026-04-24 EMA_BREAK_EXIT 
+  100 YATRA        2026-04-08   102.92   10.18   1.95   25.34   5.22    10 2026-04-24 EMA_BREAK_EXIT 
+  101 DEEPINDS     2022-12-26   134.68   10.01   3.19   19.55   3.14    22 2023-01-25 EMA_BREAK_EXIT 
+  102 SAKSOFT      2026-04-01   124.07    9.86   1.88   20.89   5.26    15 2026-04-24 EMA_BREAK_EXIT 
+  103 WORTHPERI    2026-04-01   125.04    9.52   1.96   14.68   4.87    16 2026-04-27 EMA_BREAK_EXIT 
+  104 PGEL         2026-04-08   486.75    9.45   1.87   18.74   5.06    18 2026-04-30 EMA_BREAK_EXIT 
+  105 JKPAPER      2026-04-01   329.75    8.98   2.03   17.66   4.41    12 2026-04-21 EMA_BREAK_EXIT 
+  106 LODHA        2025-05-12  1316.50    8.86   1.75   16.29   5.07    22 2025-06-12 EMA_BREAK_EXIT 
+  107 SHANTIGOLD   2026-04-08   183.67    8.86   1.92   24.95   4.61    15 2026-04-30 EMA_BREAK_EXIT 
+  108 MARKSANS     2026-04-01   168.15    8.86   1.96   16.37   4.52    18 2026-04-28 EMA_BREAK_EXIT 
+  109 BALUFORGE    2026-04-01   429.80    8.79   1.46   14.95   6.01    14 2026-04-23 EMA_BREAK_EXIT 
+  110 NEOGEN       2026-05-20  1754.60    8.55   1.63   19.12   5.23    17 2026-06-17 EMA_BREAK_EXIT 
+  111 RAMKY        2026-04-01   460.20    8.44   1.74   14.52   4.85    17 2026-04-24 EMA_BREAK_EXIT 
+  112 SAPPHIRE     2026-04-08   170.03    8.33   1.35   25.10   6.16    16 2026-04-24 EMA_BREAK_EXIT 
+  113 AMBUJACEM    2024-06-03   621.30    8.04   0.48   13.79  16.59    22 2024-06-25 EMA_BREAK_EXIT 
+  114 PPAP         2026-04-01   191.18    8.04   1.67   17.16   4.83    18 2026-04-29 EMA_BREAK_EXIT 
+  115 ROSSARI      2026-04-01   428.10    8.00   0.96   22.63   8.33    18 2026-04-28 EMA_BREAK_EXIT 
+  116 EXCELINDUS   2026-04-01   880.45    7.90   2.05   19.94   3.86    26 2026-04-24 EMA_BREAK_EXIT 
+  117 ZAGGLE       2026-04-01   234.92    7.87   0.80   15.26   9.78    17 2026-04-28 EMA_BREAK_EXIT 
+  118 ORIENTCEM    2026-04-01   132.10    7.83   1.75   15.56   4.47    19 2026-04-30 EMA_BREAK_EXIT 
+  119 SAKAR        2022-12-26   217.60    7.51   1.29   19.69   5.81    22 2023-01-09 EMA_BREAK_EXIT 
+  120 BSL          2026-04-08   117.14    7.44   1.54   14.38   4.81    20 2026-04-30 EMA_BREAK_EXIT 
+  121 BIL          2026-04-01   712.00    7.44   1.79   24.61   4.15    16 2026-04-27 EMA_BREAK_EXIT 
+  122 BANCOINDIA   2026-04-01   573.90    7.38   0.66   13.71  11.13    22 2026-05-11 EMA_BREAK_EXIT 
+  123 SOMICONVEY   2026-04-01   101.24    7.32   1.00   14.78   7.30    17 2026-04-24 EMA_BREAK_EXIT 
+  124 TBOTEK       2026-04-08  1173.30    7.15   1.88   12.08   3.80    17 2026-05-07 EMA_BREAK_EXIT 
+  125 SHRINGARMS   2026-04-08   193.25    7.09   1.34   17.46   5.30    19 2026-05-12 EMA_BREAK_EXIT 
+  126 PRINCEPIPE   2026-04-08   240.37    6.92   1.77   16.37   3.92    18 2026-04-30 EMA_BREAK_EXIT 
+  127 NCLIND       2026-04-01   164.56    6.92   1.07   14.18   6.48    13 2026-04-21 EMA_BREAK_EXIT 
+  128 SCI          2024-06-03   243.25    6.84   0.42   19.10  16.40    13 2024-06-24 EMA_BREAK_EXIT 
+  129 FEDFINA      2026-04-01   136.26    6.78   0.88   18.22   7.68    19 2026-04-29 EMA_BREAK_EXIT 
+  130 DIFFNKG      2026-04-01   281.13    5.89   0.76   15.07   7.80    17 2026-04-28 EMA_BREAK_EXIT 
+  131 CENTENKA     2026-04-01   397.90    5.65   1.29   14.10   4.37    16 2026-04-07 EMA_BREAK_EXIT 
+  132 TAJGVK       2025-05-12   414.75    5.58   1.01   11.87   5.55    14 2025-06-02 EMA_BREAK_EXIT 
+  133 IGIL         2025-03-19   344.15    5.52   0.89   18.20   6.17    12 2025-04-07 EMA_BREAK_EXIT 
+  134 EIFFL        2022-03-07   110.95    5.36   0.55   16.54   9.69    15 2022-03-29 EMA_BREAK_EXIT 
+  135 SCI          2025-05-12   188.77    5.31   0.59   25.28   9.04    20 2025-06-12 EMA_BREAK_EXIT 
+  136 SVLL         2026-04-01   530.90    5.28   0.44   17.72  12.03    13 2026-04-21 EMA_BREAK_EXIT 
+  137 GROBTEA      2026-04-01   868.40    5.23   0.98   15.04   5.32    16 2026-04-07 EMA_BREAK_EXIT 
+  138 TARC         2026-04-01   126.36    5.22   0.51   12.93  10.22    14 2026-04-28 EMA_BREAK_EXIT 
+  139 DATAMATICS   2026-04-01   705.40    4.96   0.65   17.85   7.69    26 2026-04-13 EMA_BREAK_EXIT 
+  140 BLS          2026-04-01   268.40    4.82   0.54   15.13   8.92    14 2026-04-23 EMA_BREAK_EXIT 
+  141 NELCAST      2026-04-01   123.14    4.80   0.97   15.72   4.95    14 2026-04-23 EMA_BREAK_EXIT 
+  142 BPCL         2026-04-08   292.95    4.13   1.37    9.27   3.00    11 2026-04-24 EMA_BREAK_EXIT 
+  143 INOXGREEN    2024-08-07   188.73    3.88   0.29   14.34  13.58    13 2024-08-29 EMA_BREAK_EXIT 
+  144 BORANA       2026-04-08   337.05    3.66   0.62   17.16   5.89     7 2026-04-23 EMA_BREAK_EXIT 
+  145 TARIL        2024-06-03   366.08    3.42   0.36   15.51   9.42    12 2024-06-21 EMA_BREAK_EXIT 
+  146 DICIND       2026-04-01   509.15    3.28   0.69    9.99   4.76    16 2026-04-28 EMA_BREAK_EXIT 
+  147 ALLDIGI      2026-04-01   781.40    3.15   0.55   10.69   5.70    18 2026-04-24 EMA_BREAK_EXIT 
+  148 SIGNPOST     2024-06-03   271.95    2.94   0.18   16.71  16.18     9 2024-06-18 EMA_BREAK_EXIT 
+  149 BRIGADE      2024-06-03   988.20    2.81   0.24   10.28  11.88    14 2024-06-19 EMA_BREAK_EXIT 
+  150 MAHEPC       2026-04-01   111.94    2.69   0.22   20.42  12.50    11 2026-04-23 EMA_BREAK_EXIT 
+  151 GAIL         2024-06-03   207.90    2.41   0.15    8.47  16.57    11 2024-06-21 EMA_BREAK_EXIT 
+  152 JINDALPHOT   2026-04-01  1079.55    2.24   0.35   10.69   6.46    12 2026-04-23 EMA_BREAK_EXIT 
+  153 AEGISVOPAK   2026-04-08   188.12    2.09   0.66    9.52   3.17     8 2026-04-23 EMA_BREAK_EXIT 
+  154 IGL          2024-06-03   230.30    1.93   0.24    6.48   8.18     9 2024-06-19 EMA_BREAK_EXIT 
+  155 TSFINV       2026-04-08   393.40    1.93   0.25   10.23   7.88    19 2026-04-24 EMA_BREAK_EXIT 
+  156 GMRP&UI      2026-04-01   104.62    1.84   0.17    7.53  10.68    15 2026-04-24 EMA_BREAK_EXIT 
+  157 INDGN        2026-04-01   472.60    1.76   0.34    6.85   5.19    11 2026-04-20 EMA_BREAK_EXIT 
+  158 JUNIPER      2026-04-01   203.77    1.71   0.34    9.93   5.02    11 2026-04-20 EMA_BREAK_EXIT 
+  159 ANANTRAJ     2024-07-22   518.40    1.27   0.17    8.99   7.43     7 2024-08-01 EMA_BREAK_EXIT 
+  160 KROSS        2026-04-08   184.74    1.25   0.16    7.98   7.95    10 2026-04-23 EMA_BREAK_EXIT 
+  161 ORIENTTECH   2026-04-08   273.41    1.24   0.23    8.98   5.44     8 2026-04-23 EMA_BREAK_EXIT 
+  162 IOC          2024-06-03   164.20    1.22   0.12    4.81  10.02    10 2024-06-19 EMA_BREAK_EXIT 
+  163 HARIOMPIPE   2022-12-26   342.95    1.20   0.20   17.67   5.99     8 2023-01-05 EMA_BREAK_EXIT 
+  164 SBGLP        2024-06-05   122.30    1.14   0.18    7.93   6.21    12 2024-06-24 EMA_BREAK_EXIT 
+  165 SWANCORP     2026-04-08   332.20    0.98   0.16   15.04   6.31    11 2026-04-24 EMA_BREAK_EXIT 
+  166 TEJASNET     2026-04-01   419.25    0.75   0.18   10.08   4.14     9 2026-04-07 EMA_BREAK_EXIT 
+  167 AJMERA       2025-08-06   176.48    0.72   0.18    6.30   3.93     8 2025-08-22 EMA_BREAK_EXIT 
+  168 DBREALTY     2026-04-08   101.28    0.71   0.17   13.86   4.28    12 2026-04-24 EMA_BREAK_EXIT 
+  169 REDINGTON    2026-04-08   218.54    0.65   0.21   10.96   3.11     8 2026-04-23 EMA_BREAK_EXIT 
+  170 JNKINDIA     2025-03-19   327.95    0.63   0.09   23.49   7.01     7 2025-03-27 EMA_BREAK_EXIT 
+  171 BIGBLOC      2024-10-09   125.19    0.61   0.07   18.62   8.98     7 2024-10-21 EMA_BREAK_EXIT 
+  172 DTIL         2024-08-12   241.86    0.60   0.10   14.61   5.71    10 2024-08-29 EMA_BREAK_EXIT 
+  173 FIVESTAR     2022-12-26   594.10    0.29   0.08   11.08   3.71    10 2023-01-10 EMA_BREAK_EXIT 
+  174 NTPC         2024-06-03   360.60    0.24   0.02    4.38  12.96     8 2024-06-19 EMA_BREAK_EXIT 
+  175 JAMNAAUTO    2026-04-08   122.92    0.23   0.07    6.33   3.23    12 2026-04-24 EMA_BREAK_EXIT 
+  176 FIRSTCRY     2025-05-12   349.55    0.16   0.05    9.80   3.28     9 2025-05-27 EMA_BREAK_EXIT 
+  177 NGIL         2022-04-11   208.64    0.10   0.01   10.86   7.62     7 2022-04-22 EMA_BREAK_EXIT 
+  178 PARNAXLAB    2026-11-09   111.44    0.05   0.01   11.89   8.87    10 2026-11-25 EMA_BREAK_EXIT 
+
+  Loss side (102 trades): avg -4.51%, worst -26.98%, gap-through among losses 15
+  Flat (2): outcome ['OPEN', 'EMA_BREAK_EXIT'] (OPEN/zero-return rows count as non-wins in the report)
+
+================================================================================================
+VERDICT: invariants ALL HOLD — no engine bug found
+================================================================================================

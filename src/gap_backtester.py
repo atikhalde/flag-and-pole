@@ -149,7 +149,9 @@ def _simulate_forward(
     active_sl = sl_init
     ema_break_date = "-"
     sl_move_date = "-"
-    max_high = max(entry_price, float(highs[entry_idx]))
+    # MFE counts only post-fill bars: the entry bar's High happened before the
+    # close fill, so it was never attainable by this trade.
+    max_high = entry_price
 
     last_k = min(n - 1, entry_idx + max_hold_days)
     exit_idx: Optional[int] = None
