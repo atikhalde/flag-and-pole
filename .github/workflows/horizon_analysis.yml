@@ -1,0 +1,85 @@
+# Stage-3B trade horizon + TP-ladder analysis (3 configs, one shared fetch).
+# Dispatch-only: run manually from the Actions tab (or `gh workflow run`).
+# Commits output/backtest/horizon_analysis_*.{json,md} back to the REF it was
+# dispatched on, so dispatching on a feature branch keeps main untouched.
+name: Stage 3B - Trade Horizon & Edge Analysis
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "Signal window start (YYYY-MM-DD)"
+        required: false
+        default: "2021-12-17"
+      end:
+        description: "Signal window end (YYYY-MM-DD, inclusive)"
+        required: false
+        default: "2026-12-16"
+      limit:
+        description: "Cap universe (0 = full)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: horizon-analysis
+  cancel-in-progress: false
+
+jobs:
+  horizon-analysis:
+    name: horizon-analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run horizon + TP-ladder analysis (3 configs)
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN_2: ${{ secrets.TELEGRAM_BOT_TOKEN_2 }}
+          TELEGRAM_CHAT_ID_2: ${{ secrets.TELEGRAM_CHAT_ID_2 }}
+          TELEGRAM_BOT_TOKEN_3: ${{ secrets.TELEGRAM_BOT_TOKEN_3 }}
+          TELEGRAM_CHAT_ID_3: ${{ secrets.TELEGRAM_CHAT_ID_3 }}
+        run: |
+          mkdir -p output/backtest
+          python scripts/trade_horizon_analysis.py \
+            --start "${{ github.event.inputs.start || '2021-12-17' }}" \
+            --end "${{ github.event.inputs.end || '2026-12-16' }}" \
+            --limit "${{ github.event.inputs.limit || '0' }}"
+
+      - name: Commit analysis outputs
+        env:
+          TAG: ${{ github.event.inputs.end || '2026-12-16' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin "${GITHUB_REF_NAME}"
+            git reset --hard "origin/${GITHUB_REF_NAME}"
+            git add -A output/backtest/ || true
+            if git diff --staged --quiet; then
+              echo "No analysis outputs to commit."
+              exit 0
+            fi
+            git commit -m "chore(analysis): horizon + TP-ladder analysis ${TAG} [skip ci]"
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              echo "Analysis outputs pushed on attempt $attempt."
+              exit 0
+            fi
+            echo "Push race on attempt $attempt; retrying..."
+            sleep 3
+          done
+          echo "Failed to push analysis outputs after 3 attempts."
+          exit 1
