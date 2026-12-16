@@ -1,0 +1,120 @@
+name: Stage 3B - Holding-Period Study (5/15/30/50/60d)
+
+# Runs the zero-look-ahead Stage-3B gap-pullback backtest with the horizon
+# columns (fwd_ret_{5,15,30,50}d + capped_ret_{5,15,30,50,60}d) and publishes
+# the holding-period comparison (EMA9 trail vs trail + hold cap vs fixed hold)
+# as output/backtest/horizon_study_<period>.txt + .json committed back to the
+# branch it was dispatched from. No Telegram delivery (analysis only).
+
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: "Historical lookback period (6mo, 1y, 2y, 3y, 5y)"
+        required: false
+        default: "5y"
+        type: choice
+        options:
+          - "6mo"
+          - "1y"
+          - "2y"
+          - "3y"
+          - "5y"
+      max_symbols:
+        description: "Number of NSE stocks to backtest (0 = ALL ~2,403 NSE EQ stocks)"
+        required: false
+        default: "0"
+        type: string
+  # workflow_dispatch only exists for workflows on the default branch, so the
+  # study can also be kicked off from any branch by touching the marker file.
+  push:
+    paths:
+      - "output/backtest/.run_horizon_study"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: horizon-study
+  cancel-in-progress: false
+
+jobs:
+  horizon-study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Stage-3B backtest with horizon columns (no Telegram)
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          python -m src.run_gap_backtest \
+            --period "${{ inputs.period || '5y' }}" \
+            --limit "${{ inputs.max_symbols || '0' }}"
+
+      - name: Compute holding-period study (5/15/30/50/60d)
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          PERIOD="${{ inputs.period || '5y' }}"
+          echo "period=$PERIOD max_symbols=${{ inputs.max_symbols || '0' }} event=${{ github.event_name }}"
+          CSV="$(ls -t output/backtest/gap_pullback_trades_*.csv | head -1)"
+          echo "trades CSV: $CSV"
+          python scripts/horizon_study.py --csv "$CSV" --cost 0.25 \
+            > "output/backtest/horizon_study_${PERIOD}.txt"
+          cat "output/backtest/horizon_study_${PERIOD}.txt"
+
+      - name: Upload study text + trades CSV artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: horizon-study-${{ github.run_id }}
+          path: |
+            output/backtest/horizon_study_*.txt
+            output/backtest/gap_pullback_*.csv
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Commit holding-period study text
+        if: always()
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p /tmp/gh_study_out
+          for f in output/backtest/horizon_study_*.txt; do
+            [ -f "$f" ] && cp "$f" /tmp/gh_study_out/
+          done
+          if [ -z "$(ls -A /tmp/gh_study_out 2>/dev/null)" ]; then
+            echo "no study output to commit"; exit 0
+          fi
+          for attempt in 1 2 3; do
+            git fetch origin "${{ github.ref_name }}"
+            git reset --hard "origin/${{ github.ref_name }}"
+            mkdir -p output/backtest
+            cp /tmp/gh_study_out/* output/backtest/
+            git add output/backtest/horizon_study_*.txt
+            git diff --cached --quiet && { echo "no changes"; exit 0; }
+            git commit -m "chore(gap-study): update holding-period study [skip ci]"
+            if git push origin "HEAD:${{ github.ref_name }}"; then
+              echo "pushed"; exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "failed to push study output"; exit 1

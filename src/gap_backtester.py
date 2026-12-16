@@ -35,6 +35,13 @@ the user's Gap-Up Pullback strategy rules:
   Rule 8  TRAIL: stop stays static while every candle closes above EMA9
   Rule 9  BREAK: any candle closing below EMA9 moves the SL to just below that
                   candle's low (same buffer); the trade exits when that SL is hit
+  Rule 10 HOLD CAP: time exit at the close of session max_hold_days after entry.
+                  v6: max_hold_days=15 (was 60). The holding-period study on the
+                  5y v5 set (n=272 complete windows) showed the 15-session cap
+                  lifts netPF 6.31 -> 6.67, IS 5.47 -> 5.80, OOS 6.64 -> 7.01,
+                  avg net +8.08% -> +8.60%, net%/day +0.581 -> +0.804 and cuts
+                  avg hold 13.9 -> 10.7d; paired sign test 83 better / 33 worse
+                  (p<0.001), tail-robust.
 
 v2 gate validation (5y full-NSE backtest, 3,375 realized trades, see
 GAP_BACKTEST_ANALYSIS.md): gap [5,8)% + wait<=6 + deep touch lifts net PF
@@ -83,6 +90,14 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
+# Forward-return study horizons (trading sessions after the entry close).
+# The Strategy Lab (src/strategy_lab.py) compares fixed-horizon exits against
+# the EMA9-trail engine to answer "what is the best holding period?".
+FORWARD_HORIZONS: Tuple[int, ...] = (5, 15, 30, 50)
+# Hold-cap variants of the strategy itself (trail + stop kept, time exit at N).
+HOLD_CAP_HORIZONS: Tuple[int, ...] = (5, 15, 30, 50, 60)
+
+
 @dataclass
 class GapPullbackTrade:
     symbol: str
@@ -122,6 +137,22 @@ class GapPullbackTrade:
     max_gain_pct: float            # MFE % while trade open
     hold_days: int                 # Trading days entry -> exit
 
+    # Horizon study — the SAME signal with a time exit after 5/15/30/50/60 sessions:
+    #   fwd_ret_Nd    = close-to-close N sessions after the entry close (buy & hold mark,
+    #                   no stop/trail applied — pure signal-horizon return)
+    #   capped_ret_Nd = the strategy itself (swing-low SL + EMA9 trail) with
+    #                   max_hold_days = N (time exit at the N-th session close)
+    # None when the data ends before the horizon can be evaluated.
+    fwd_ret_5d: Optional[float] = None
+    fwd_ret_15d: Optional[float] = None
+    fwd_ret_30d: Optional[float] = None
+    fwd_ret_50d: Optional[float] = None
+    capped_ret_5d: Optional[float] = None
+    capped_ret_15d: Optional[float] = None
+    capped_ret_30d: Optional[float] = None
+    capped_ret_50d: Optional[float] = None
+    capped_ret_60d: Optional[float] = None
+
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
@@ -152,6 +183,91 @@ def _floor_tick(price: float) -> float:
     if not np.isfinite(price) or price <= 0:
         return 0.0
     return math.floor(price * 20.0) / 20.0
+
+
+def _forward_returns(closes: np.ndarray, entry_idx: int, entry_price: float) -> Dict[str, Optional[float]]:
+    """
+    Close-to-close return % at each FORWARD_HORIZONS session after the entry
+    close (entry fill = Close[entry_idx]; horizon N = Close[entry_idx + N]).
+    None when the data ends before the horizon completes. Exploratory only —
+    these are buy-and-hold marks, NOT trade outcomes, so they never feed the
+    engine's KPI summary or the equity curves.
+    """
+    n = len(closes)
+    out: Dict[str, Optional[float]] = {}
+    for h in FORWARD_HORIZONS:
+        k = entry_idx + h
+        if k < n and entry_price > 0:
+            out[f"fwd_ret_{h}d"] = round((float(closes[k]) / entry_price - 1.0) * 100.0, 2)
+        else:
+            out[f"fwd_ret_{h}d"] = None
+    return out
+
+
+def _capped_returns(
+    df: pd.DataFrame,
+    entry_idx: int,
+    entry_price: float,
+    sl_init: float,
+    ema9: np.ndarray,
+    sl_buffer_pct: float,
+) -> Dict[str, Optional[float]]:
+    """
+    The SAME trade (initial swing-low SL + monotonic EMA9 trail, identical to
+    `_simulate_forward` for every bar before the cap) with a forced time exit
+    at the close of session N after entry, for N in HOLD_CAP_HORIZONS.
+
+    A horizon that is already closed by the stop/trail before session N
+    realizes that exit return; a horizon the data cannot reach (entry too
+    close to the end of history) is None so tests never see a truncated mark.
+    """
+    n = len(df)
+    opens = df["Open"].to_numpy(dtype=float)
+    lows = df["Low"].to_numpy(dtype=float)
+    closes = df["Close"].to_numpy(dtype=float)
+
+    active_sl = float(sl_init)
+    out: Dict[str, Optional[float]] = {}
+    horizons = sorted(HOLD_CAP_HORIZONS)
+    pending = set(horizons)
+    stopped_at: Optional[int] = None
+    stopped_price = 0.0
+
+    last_needed = max(horizons)
+    end_idx = min(n - 1, entry_idx + last_needed)
+    for k in range(entry_idx + 1, end_idx + 1):
+        o, l, c = opens[k], lows[k], closes[k]
+        # stop checks first — identical to _simulate_forward (open gap-through, then SL)
+        if o <= active_sl:
+            stopped_at, stopped_price = k, float(o)
+            break
+        if l <= active_sl:
+            stopped_at, stopped_price = k, float(active_sl)
+            break
+        if c < ema9[k]:
+            new_sl = _floor_tick(l * (1.0 - sl_buffer_pct / 100.0))
+            active_sl = max(active_sl, new_sl)
+        # horizons that resolve at this bar's close (only when not stopped)
+        for h in list(pending):
+            if entry_idx + h == k:
+                pending.discard(h)
+                if entry_price > 0:
+                    out[f"capped_ret_{h}d"] = round((c / entry_price - 1.0) * 100.0, 2)
+                else:
+                    out[f"capped_ret_{h}d"] = None
+
+    if stopped_at is not None:
+        # every horizon >= the stop bar realizes the stop fill
+        for h in horizons:
+            if (entry_idx + h) >= stopped_at:
+                if entry_price > 0:
+                    out[f"capped_ret_{h}d"] = round((stopped_price / entry_price - 1.0) * 100.0, 2)
+                else:
+                    out[f"capped_ret_{h}d"] = None
+
+    for h in horizons:
+        out.setdefault(f"capped_ret_{h}d", None)
+    return out
 
 
 def _simulate_forward(
@@ -283,7 +399,7 @@ def backtest_single_symbol(
         else None
     )
     ema_warmup = max(1, int(g_cfg.get("ema_warmup_bars", 20)))
-    hold_cap = int(max_hold_days) if max_hold_days else int(g_cfg.get("max_hold_days", 60))
+    hold_cap = int(max_hold_days) if max_hold_days else int(g_cfg.get("max_hold_days", 15))
 
     # Stage-3 parity: universe price band gate applied to the signal-day close
     u_cfg = cfg.get("universe", {})
@@ -406,6 +522,16 @@ def backtest_single_symbol(
             "EMA9/EMA15" if (e9_hit and e15_hit) else ("EMA9" if e9_hit else "EMA15")
         )
 
+        fwd = _forward_returns(closes, bounce_idx, entry_price)
+        capped = _capped_returns(
+            df=df,
+            entry_idx=bounce_idx,
+            entry_price=entry_price,
+            sl_init=sl_init,
+            ema9=ema9,
+            sl_buffer_pct=sl_buffer,
+        )
+
         trade = GapPullbackTrade(
             symbol=symbol,
             company_name=company_name,
@@ -433,6 +559,15 @@ def backtest_single_symbol(
             r_multiple=float(sim["r_mult"]),
             max_gain_pct=float(sim["mfe_pct"]),
             hold_days=int(sim["exit_idx"] - bounce_idx),
+            fwd_ret_5d=fwd["fwd_ret_5d"],
+            fwd_ret_15d=fwd["fwd_ret_15d"],
+            fwd_ret_30d=fwd["fwd_ret_30d"],
+            fwd_ret_50d=fwd["fwd_ret_50d"],
+            capped_ret_5d=capped["capped_ret_5d"],
+            capped_ret_15d=capped["capped_ret_15d"],
+            capped_ret_30d=capped["capped_ret_30d"],
+            capped_ret_50d=capped["capped_ret_50d"],
+            capped_ret_60d=capped["capped_ret_60d"],
         )
         trades.append(trade)
         cooldown_until_idx = exit_idx  # one trade at a time per symbol

@@ -50,6 +50,8 @@ from src.pdf_report import (
     _short_date,
 )
 
+TEAL_BG = "#ccfbf1"
+
 EMA_FAST_COLOR = "#2563eb"
 EMA_SLOW_COLOR = "#f59e0b"
 
@@ -77,11 +79,12 @@ def _rules_label(meta: Dict[str, Any]) -> str:
     risk_lo = float(meta.get("min_risk_pct", 3.0))
     risk_hi = float(meta.get("max_risk_pct", 25.0))
     touch = "deep" if meta.get("require_both_ema_touch", True) else "EMA9/15"
+    cap = int(meta.get("max_hold_days", 15))
     # Kept terse on purpose: this string is drawn into fixed-width page headers
     # (banner subtitle, fontsize 8.3) — verified to fit within the page width.
     return (
         f"{dows} · ₹{lo:g}–{hi_s} · risk {risk_lo:g}–{risk_hi:g}% · Gap {gap:g}–{max_gap:g}% + "
-        f"Close≥{cl:g}% → {touch} ≤{wait}d → EMA9 bounce→ SL−{buf:g}% → trail <EMA9"
+        f"Close≥{cl:g}% → {touch} ≤{wait}d → bounce→SL−{buf:g}% → trail <EMA9 · cap {cap}d"
     )
 
 
@@ -434,6 +437,202 @@ def _render_trade_table_pages(
     return page_num
 
 
+def _fmt_opt(v, fmt: str = "{:.2f}", none: str = "–") -> str:
+    return none if v is None else fmt.format(v)
+
+
+def _render_horizon_study_page(
+    pdf: PdfPages,
+    horizon_study: Dict[str, Any],
+    meta: Dict[str, Any],
+    page_num: int,
+    total_pages: int,
+) -> None:
+    """Holding-period study: current EMA9 trail vs trail+hold caps vs fixed 5/15/30/50d holds."""
+    fig = plt.figure(figsize=(11.69, 8.27), facecolor="#ffffff")
+    _draw_header_banner(
+        fig,
+        "HOLDING-PERIOD STUDY — TRAIL vs HOLD CAPS vs FIXED 5/15/30/50-SESSION HOLDS",
+        f"Same trade set, one KPI recipe  |  IS = entry < {horizon_study.get('split_date', '2025-01-01')}  |  "
+        f"Net of {horizon_study.get('cost_pct', 0.25):g}% NSE cost  |  {_rules_label(meta)}",
+        f"Page {page_num} / {total_pages}",
+    )
+
+    ax = fig.add_axes([0.025, 0.055, 0.95, 0.835])
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+
+    rows = horizon_study.get("rows", []) or []
+    if not rows:
+        ax.text(0.5, 0.5, "No trades — holding-period study unavailable", ha="center", va="center", color=MUTED)
+        pdf.savefig(fig, dpi=150)
+        plt.close(fig)
+        return
+
+    # --- verdict banner -------------------------------------------------------
+    by_key = {r.get("key"): r for r in rows}
+
+    def _brief(r: Optional[Dict[str, Any]]) -> str:
+        if not r:
+            return "n/a"
+        return (
+            f"{r['label']} → MinPF {_fmt_opt(r.get('worst_side_net_pf'), '{:.2f}')}, "
+            f"netPF {_fmt_opt(r.get('net_profit_factor'), '{:.2f}')}, "
+            f"avg net {_fmt_opt(r.get('avg_net_pct'), '{:+.2f}')}%"
+        )
+
+    best_overall = by_key.get((horizon_study.get("best_overall") or {}).get("key"))
+    best_cap = by_key.get((horizon_study.get("best_cap") or {}).get("key"))
+    best_fixed = by_key.get((horizon_study.get("best_fixed_horizon") or {}).get("key"))
+    realized = horizon_study.get("realized")
+    verdict_line_1 = f"Best overall (worst-side netPF): {_brief(best_overall)}"
+    verdict_line_2 = (
+        f"Best actionable hold cap: {_brief(best_cap)}   |   "
+        f"Best fixed hold: {_brief(best_fixed)}   |   "
+        f"Current: {_brief(realized)}"
+    )
+    sample_note = (
+        f"Scored on one identical sample — n={horizon_study.get('sample_n', len(rows))} of "
+        f"{horizon_study.get('total_n', len(rows))} trades with a complete 50-session window."
+        if horizon_study.get("complete_sample", True)
+        else "Complete-window subset too small — rows fall back to per-row availability."
+    )
+    best_key = (horizon_study.get("best_overall") or {}).get("key")
+    banner_bg = GREEN_BG if (best_key and best_key != "current") else BG_CARD
+    ax.add_patch(FancyBboxPatch((0.0, 0.878), 1.0, 0.108,
+                                boxstyle="round,pad=0.002,rounding_size=0.008",
+                                facecolor=banner_bg,
+                                edgecolor=BORDER, lw=0.8))
+    ax.text(0.012, 0.966, "BEST HOLDING PERIOD", fontsize=6.8, fontweight="bold", color=MUTED, va="center")
+    ax.text(0.012, 0.939, verdict_line_1[:185], fontsize=7.6, color=NAVY, fontweight="bold", va="center")
+    ax.text(0.012, 0.914, verdict_line_2[:230], fontsize=6.7, color=SLATE_DARK, va="center")
+    ax.text(0.012, 0.890, sample_note, fontsize=6.3, color=MUTED, va="center")
+
+    # --- table ----------------------------------------------------------------
+    headers = [
+        "#", "Strategy / Hold Rule", "n",
+        "Win%", "NetPF", "AvgNet%", "MedNet%",
+        "ISn", "ISw%", "ISPF", "IS%",
+        "OSn", "OSw%", "OSPF", "OS%",
+        "MinPF", "Min%",
+        "Hold d", "Net%/d", "₹1L (net)", "DD%", "RP ₹1L (net)",
+    ]
+    widths = [0.030, 0.176, 0.030, 0.042, 0.040, 0.050, 0.050,
+              0.032, 0.042, 0.038, 0.046, 0.034, 0.042, 0.040, 0.046,
+              0.044, 0.046, 0.040, 0.046, 0.060, 0.042, 0.060]
+    tot = sum(widths)
+    xs, cur = [], 0.0
+    for w in widths:
+        xs.append(cur)
+        cur += w / tot
+    nw = [w / tot for w in widths]
+
+    top_y = 0.862
+    hdr_h = 0.050
+    ax.add_patch(Rectangle((0.0, top_y - hdr_h), 1.0, hdr_h, facecolor=SLATE_DARK, edgecolor="none"))
+    for i, (x0, w, lbl) in enumerate(zip(xs, nw, headers)):
+        if i == 1:
+            ax.text(x0 + w / 2, top_y - hdr_h / 2, lbl, color="#ffffff", fontsize=5.9,
+                    fontweight="bold", ha="center", va="center")
+        else:
+            ax.text(x0 + w - 0.002, top_y - hdr_h / 2, lbl, color="#ffffff", fontsize=5.7,
+                    fontweight="bold", ha="right", va="center")
+
+    row_h = 0.050
+    kind_colors = {
+        "realized": (BLUE, "#dbeafe"),
+        "cap": (TEAL, TEAL_BG),
+        "fixed": (PURPLE, "#ede9fe"),
+    }
+    best_keys = {
+        (horizon_study.get("best_overall") or {}).get("key"),
+        (horizon_study.get("best_cap") or {}).get("key"),
+        (horizon_study.get("best_fixed_horizon") or {}).get("key"),
+    }
+    y = top_y - hdr_h - row_h
+    for i, r in enumerate(rows, start=1):
+        bg = ROW_ALT if i % 2 == 0 else "#ffffff"
+        ax.add_patch(Rectangle((0.0, y), 1.0, row_h, facecolor=bg, edgecolor="none"))
+        ax.plot([0, 1], [y, y], color="#e2e8f0", lw=0.4)
+        fg, badge_bg = kind_colors.get(r.get("kind"), (SLATE_DARK, BG_CARD))
+        vals = [
+            str(i),
+            str(r.get("label", r.get("key", ""))),
+            str(r.get("n", "")),
+            _fmt_opt(r.get("win_rate_pct"), "{:.1f}"),
+            _fmt_opt(r.get("net_profit_factor"), "{:.2f}"),
+            _fmt_opt(r.get("avg_net_pct"), "{:+.2f}"),
+            _fmt_opt(r.get("median_net_pct"), "{:+.2f}"),
+            str(r.get("is_n", "")),
+            _fmt_opt(r.get("is_win_rate_pct"), "{:.1f}"),
+            _fmt_opt(r.get("is_net_profit_factor"), "{:.2f}"),
+            _fmt_opt(r.get("is_avg_net_pct"), "{:+.2f}"),
+            str(r.get("oos_n", "")),
+            _fmt_opt(r.get("oos_win_rate_pct"), "{:.1f}"),
+            _fmt_opt(r.get("oos_net_profit_factor"), "{:.2f}"),
+            _fmt_opt(r.get("oos_avg_net_pct"), "{:+.2f}"),
+            _fmt_opt(r.get("worst_side_net_pf"), "{:.2f}"),
+            _fmt_opt(r.get("worst_side_avg_net_pct"), "{:+.2f}"),
+            _fmt_opt(r.get("avg_hold_days"), "{:.1f}"),
+            _fmt_opt(r.get("net_pct_per_day"), "{:+.3f}"),
+            f"₹{float(r.get('net_final_equity_1l', 100000.0)):,.0f}",
+            _fmt_opt(r.get("net_max_drawdown_pct"), "{:.1f}"),
+            f"₹{float(r.get('risk_parity_net_final_equity_1l', 100000.0)):,.0f}",
+        ]
+        cy = y + row_h / 2
+        # strategy badge
+        ax.add_patch(FancyBboxPatch((0.002, y + 0.006), nw[1] - 0.008, row_h - 0.012,
+                                    boxstyle="round,pad=0.0,rounding_size=0.004",
+                                    facecolor=badge_bg, edgecolor=fg, lw=0.7))
+        for c_i, (val, x0, w) in enumerate(zip(vals, xs, nw)):
+            if c_i == 1:
+                ax.text(x0 + w / 2, cy, val, color=fg, fontsize=5.9,
+                        fontweight="bold", ha="center", va="center")
+            else:
+                col = SLATE_DARK
+                fw = "normal"
+                if c_i == 3:
+                    col = GREEN if (r.get("win_rate_pct") or 0) >= 50 else AMBER
+                    fw = "bold"
+                if c_i in (4, 9, 13):
+                    col = GREEN if (r.get("net_profit_factor") or 0) >= 1.5 else (AMBER if (r.get("net_profit_factor") or 0) >= 1.0 else RED)
+                    fw = "bold"
+                if c_i in (5, 10, 14, 16) and val not in ("–",):
+                    try:
+                        v = float(val.replace("+", ""))
+                        col = GREEN if v > 0 else RED
+                    except ValueError:
+                        pass
+                    fw = "bold"
+                if c_i == 15 and val != "–":
+                    try:
+                        v = float(val)
+                        col = GREEN if v >= 1.5 else (AMBER if v >= 1.0 else RED)
+                    except ValueError:
+                        pass
+                    fw = "bold"
+                ax.text(x0 + w - 0.002, cy, val, color=col, fontsize=5.8, fontweight=fw, ha="right", va="center")
+        if r.get("key") in best_keys:
+            ax.add_patch(Rectangle((0.0, y + row_h - 0.006), 1.0, 0.006, facecolor=GREEN, edgecolor="none"))
+        y -= row_h
+
+    # --- notes ----------------------------------------------------------------
+    ax.text(
+        0.0,
+        0.012,
+        "Trail + N-session hold cap = same strategy (swing-low SL + EMA9 trail) with a time exit at session N. "
+        "Fixed N-session hold = close-to-close buy & hold for N sessions after the entry close (no stop/trail). "
+        "Worst PF/Avg = min(IS, OOS). Green underline = best row by worst-side netPF for its family.",
+        fontsize=6.3,
+        color=MUTED,
+        va="bottom",
+    )
+
+    pdf.savefig(fig, dpi=150)
+    plt.close(fig)
+
+
 def _render_top_trades_chart_page(
     pdf: PdfPages,
     trades: List[GapPullbackTrade],
@@ -564,12 +763,20 @@ def generate_gap_backtest_pdf(
 
     n_table_pages = (len(trades) + rows_per_page - 1) // rows_per_page if trades else 0
     has_gallery = bool(daily_map and any(t.symbol in daily_map and t.return_pct > 0 for t in trades))
-    total_pages = 1 + n_table_pages + (1 if has_gallery else 0)
+    horizon_study = summary.get("horizon_study") or {}
+    has_horizon_page = bool(horizon_study.get("rows"))
+    total_pages = 1 + n_table_pages + (1 if has_horizon_page else 0) + (1 if has_gallery else 0)
 
     with PdfPages(out) as pdf:
         _render_summary_page(pdf, trades, summary, meta, total_pages=total_pages)
+        next_page = 2
+        if has_horizon_page:
+            _render_horizon_study_page(
+                pdf, horizon_study, meta, page_num=next_page, total_pages=total_pages
+            )
+            next_page += 1
         next_page = _render_trade_table_pages(
-            pdf, trades, meta, start_page_num=2, total_pages=total_pages, rows_per_page=rows_per_page
+            pdf, trades, meta, start_page_num=next_page, total_pages=total_pages, rows_per_page=rows_per_page
         )
         if has_gallery and daily_map is not None:
             _render_top_trades_chart_page(pdf, trades, daily_map, meta, page_num=next_page, total_pages=total_pages)
