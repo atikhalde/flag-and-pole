@@ -79,6 +79,23 @@ def main() -> int:
     import src.run_live_scan as live
     import src.telegram_notifier as tn
 
+    # Anchor the runners' wall clock to the fixture session (Mon 2026-11-20,
+    # 15:45 IST — after the closing bell). The synthetic universe ends on that
+    # date, and two production guards are date-keyed off now_ist():
+    #   - Stage-1 strips any bar >= today while the session is incomplete, and
+    #   - Stage-2's live triggers return [] unless the last bar's session_date
+    #     equals today ("never treat a previous session's close as a live quote").
+    # With the real clock both silently diverged from the fixtures once wall
+    # time passed 2026-11-20, so Stage-2 could never fire a trigger again.
+    # Pinning the clock (post-close, so no strip) makes the dry run
+    # deterministic on any wall-clock date.
+    from datetime import datetime
+    from src.market_hours import IST
+
+    fixed_now = datetime(2026, 11, 20, 15, 45, tzinfo=IST)
+    eod.now_ist = lambda: fixed_now
+    live.now_ist = lambda: fixed_now
+
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         state, charts = td / "state", td / "charts"
