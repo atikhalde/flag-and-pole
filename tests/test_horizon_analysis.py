@@ -432,6 +432,36 @@ class TestMfeTrailGrid(unittest.TestCase):
         self.assertEqual(res["gr_outcome"], "OPEN")
         self.assertEqual(res["gr_hold_days"], 5)  # idx7 - idx2, data end
 
+    def test_pct_keep_caps_giveback_from_prior_peak(self) -> None:
+        # Peak +10% on d1 -> keep-50% floor = entry+5 from d2's start;
+        # d2 low 104 pierces it -> exit at 105 (stop-first at the floor).
+        idx = pd.date_range("2025-01-01", periods=5, freq="B")
+        df = pd.DataFrame(
+            {
+                "Open": [100.0, 101.0, 107.0, 107.5, 108.0],
+                "High": [100.5, 110.0, 108.0, 109.0, 109.5],
+                "Low": [99.5, 100.5, 104.0, 107.0, 107.5],
+                "Close": [100.0, 108.0, 106.0, 108.5, 109.0],
+            },
+            index=idx,
+        )
+        ema9 = np.full(5, 50.0)
+        res = walk_gate_ratchet(
+            df=df, ema9=ema9, entry_idx=0, entry_price=100.0, sl_init=90.0,
+            gate_r=None, floors=(), chand_k=0.0, pct_keep=0.5,
+        )
+        self.assertEqual(res["gr_outcome"], "SL_HIT")
+        self.assertAlmostEqual(res["gr_exit_price"], 105.0)
+        self.assertAlmostEqual(res["gr_ret_pct"], 5.0)
+        self.assertAlmostEqual(res["gr_mfe_pct"], 10.0)
+        self.assertEqual(res["gr_hold_days"], 2)
+        # Control: without the floor the trade survives d2 (no exit at 105).
+        res2 = walk_gate_ratchet(
+            df=df, ema9=ema9, entry_idx=0, entry_price=100.0, sl_init=90.0,
+            gate_r=None, floors=(), chand_k=0.0, pct_keep=None,
+        )
+        self.assertNotEqual(res2["gr_exit_price"], 105.0)
+
     def test_empty_floors_is_noop(self) -> None:
         closes = [99.0, 99.0, 100.0, 102.0, 103.0, 104.0, 103.0, 102.0, 101.0]
         df, ema9 = self._mk(closes)

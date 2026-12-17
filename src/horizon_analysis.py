@@ -319,6 +319,7 @@ def walk_gate_ratchet(
     floors: Tuple[Tuple[int, float], ...] = ((4, 0.0), (8, 1.0), (14, 2.0), (22, 3.0)),
     max_hold_days: int = 0,
     chand_k: float = 0.0,
+    pct_keep: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Configurable stop-stack walk: swing stop + optional chandelier +
     optional ratchet floors + optional day-3 gate + optional hold cap.
@@ -334,6 +335,11 @@ def walk_gate_ratchet(
         chand_k * R. R = entry - initial SL (engine risk floor mirrored).
         This is the MFE-capture component: it ratchets the stop with the
         trade's own peak instead of waiting for an EMA9 pullback.
+      * pct_keep (not None): %-of-peak give-back cap — at the start of each
+        session the stop is raised to entry + pct_keep * (prior peak gain),
+        so at most (1 - pct_keep) of the gain seen so far can be given back
+        (monotonic via max with the rest of the stack; same arming timing
+        as the chandelier).
       * floors (non-empty): calendar ratchets arming at the start of their
         day — e.g. ((4,0),(8,1),(14,2),(22,3)) = BE d4, +1R d8, +2R d14,
         +3R d22 (tier 0 = BE = entry + 0*R).
@@ -373,6 +379,15 @@ def walk_gate_ratchet(
         # peak (today's high cannot protect today's own stop check).
         if chand_k > 0.0:
             active_sl = max(active_sl, max_high - chand_k * risk)
+
+        # %-of-peak give-back cap, armed from the PRIOR bars' peak (same
+        # timing as the chandelier; today's own high cannot raise today's
+        # stop before the stop check).
+        if pct_keep is not None and max_high > entry_price:
+            active_sl = max(
+                active_sl,
+                entry_price + pct_keep * (max_high - entry_price),
+            )
 
         # Ratchet floors arm AT THE START of their day (BE from d4 governs
         # d4's own stop check); only ever step up.
@@ -781,6 +796,7 @@ def aggregate_mfe_grid(
                 "chand": cb.get("chand"),
                 "floors": cb.get("floors_name"),
                 "cap": cb.get("cap"),
+                "pct_keep": cb.get("pct_keep"),
             }
         )
         out["combos"].append(stats)

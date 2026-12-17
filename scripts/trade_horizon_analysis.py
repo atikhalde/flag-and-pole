@@ -114,11 +114,28 @@ GRID_COMBOS: List[Dict[str, Any]] = [
         "floors": FLOOR_SETS[fname],
         "floors_name": fname,
         "cap": cap,
+        "pct_keep": None,
         "label": f"chand={ck:g}R floors={fname} cap={cap or 'none'}",
     }
     for ck in (0.0, 1.0, 1.5, 2.0)
     for fname in ("none", "be", "be1", "tiers")
     for cap in (0, 15)
+]
+# Round 2: the two directions the first grid left untested —
+# (a) BE from d1/d2 (decomposition: losers' peaks = 19% of SigmaMFE and a
+#     perfect BE would be worth +9.4pp capture; earlier arm = more of it
+#     saved, more winner shakeouts),
+# (b) %-of-peak give-back floors (winners' peak->exit give-back = 30% of
+#     SigmaMFE; keep 50/60% of whatever peak was seen).
+GRID_COMBOS += [
+    {"chand": 0.0, "floors": ((1, 0.0),), "floors_name": "be_d1", "cap": 15,
+     "pct_keep": None, "label": "chand=0R floors=be_d1 cap=15"},
+    {"chand": 0.0, "floors": ((2, 0.0),), "floors_name": "be_d2", "cap": 15,
+     "pct_keep": None, "label": "chand=0R floors=be_d2 cap=15"},
+    {"chand": 0.0, "floors": (), "floors_name": "none", "cap": 15,
+     "pct_keep": 0.6, "label": "chand=0R pct_keep=0.6 cap=15"},
+    {"chand": 0.0, "floors": (), "floors_name": "none", "cap": 15,
+     "pct_keep": 0.5, "label": "chand=0R pct_keep=0.5 cap=15"},
 ]
 
 CONFIG_LABELS = {
@@ -275,6 +292,7 @@ def run_analysis(
                         floors=cb["floors"],
                         max_hold_days=cb["cap"],
                         chand_k=cb["chand"],
+                        pct_keep=cb.get("pct_keep"),
                     )
                     if res["gr_outcome"] == "OPEN":
                         gq.append(None)
