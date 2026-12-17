@@ -31,6 +31,7 @@ import pandas as pd
 from src.config_loader import REPO_ROOT, load_config
 from src.data_fetcher import fetch_daily_batch
 from src.gap_backtester import GapPullbackTrade, backtest_single_symbol, compute_gap_summary
+from src.market_cap import coverage_floor_pct, filter_symbols_by_market_cap
 from src.market_hours import now_ist
 from src.pdf_report_gap import generate_gap_backtest_pdf
 from src.strategy_lab import holding_period_study
@@ -243,6 +244,40 @@ def run_gap_backtest(
 
     # Sort newest entry first for clean audit readability
     all_trades.sort(key=lambda tr: (tr.entry_date, tr.symbol), reverse=True)
+
+    # USER FILTER: market cap > ₹1000 Cr — applied AFTER the scan so only
+    # traded symbols need quotes. Dropping every trade of a failing symbol
+    # equals never scanning it (per-symbol cooldowns + static filter).
+    mcap_filter: Optional[Dict[str, Any]] = None
+    min_mcap_cr = float(g_cfg.get("min_market_cap_cr", 0.0))
+    if min_mcap_cr > 0 and all_trades:
+        traded = sorted({tr.symbol for tr in all_trades})
+        mcap_filter = filter_symbols_by_market_cap(traded, cfg)
+        keep = mcap_filter["keep"]
+        n_before = len(all_trades)
+        all_trades = [tr for tr in all_trades if tr.symbol in keep]
+        logger.info(
+            "Market-cap filter (> %.0f Cr): traded symbols %d → kept %d, dropped %d, "
+            "unverified %d (fail-open), coverage %.1f%% — trades %d → %d",
+            min_mcap_cr, len(traded), len(keep), len(mcap_filter["drop"]),
+            len(mcap_filter["unverified"]), mcap_filter["coverage_pct"],
+            n_before, len(all_trades),
+        )
+        floor = 0.0 if small_explicit_run else coverage_floor_pct(cfg)
+        if mcap_filter["coverage_pct"] < floor:
+            msg = (
+                f"Market-cap coverage {mcap_filter['coverage_pct']:.1f}% is below the {floor:.0f}% floor "
+                f"({len(mcap_filter['unverified'])}/{len(traded)} traded symbols unquotable) — "
+                "refusing to ship an unfiltered report"
+            )
+            publish_abort(msg, {
+                "coverage_pct": mcap_filter["coverage_pct"],
+                "traded_symbols": len(traded),
+                "min_market_cap_cr": min_mcap_cr,
+            })
+            logger.error("ABORTING gap backtest: %s", msg)
+            return {"aborted": True, "reason": "market_cap_fetch_failed", "traded_symbols": len(traded)}
+
     cost_pct = float(tp_cfg.get("round_trip_cost_pct", 0.25))
     summary = compute_gap_summary(all_trades, round_trip_cost_pct=cost_pct)
     # Holding-period study (5/15/30/50d fixed marks + hold-capped trail variants)
@@ -285,6 +320,10 @@ def run_gap_backtest(
         "require_both_ema_touch": bool(g_cfg.get("require_both_ema_touch", True)),
         "min_entry_price": float(g_cfg.get("min_entry_price", 100.0)),
         "max_entry_price": float(g_cfg.get("max_entry_price", 2000.0)),
+        "min_signal_price": float(g_cfg.get("min_signal_price", 0.0)),
+        "min_market_cap_cr": min_mcap_cr,
+        "market_cap_dropped_symbols": len(mcap_filter["drop"]) if mcap_filter else 0,
+        "market_cap_unverified_symbols": len(mcap_filter["unverified"]) if mcap_filter else 0,
         "min_risk_pct": float(g_cfg.get("min_risk_pct", 3.0)),
         "max_risk_pct": float(g_cfg.get("max_risk_pct", 25.0)),
         "max_hold_days": int(max_hold_days) if max_hold_days else int(g_cfg.get("max_hold_days", 15)),
@@ -320,7 +359,12 @@ def run_gap_backtest(
             f"{'Deep ' if meta['require_both_ema_touch'] else ''}EMA9/15 touch ≤{meta['max_wait_days']}d → "
             f"EMA9 bounce entry → SL swing−{meta['sl_buffer_pct']:g}% "
             f"(risk {meta['min_risk_pct']:g}–{meta['max_risk_pct']:g}%) "
-            f"→ trail on close &lt; EMA9 · cap {meta['max_hold_days']}d</b>\n\n"
+            f"→ trail on close &lt; EMA9 · cap {meta['max_hold_days']}d"
+            + (
+                f" · signal &gt;₹{meta['min_signal_price']:g} · mcap &gt;₹{meta['min_market_cap_cr']:g}Cr"
+                if meta.get("min_market_cap_cr", 0) else ""
+            )
+            + "</b>\n\n"
             f"⚠ <b>Gapped-through stops:</b> {summary.get('gapped_exits', 0)} exits opened BELOW the stop "
             f"(cannot fill at SL) | <b>+10% mark-ups:</b> touched {summary.get('mfe10_touched', 0)}, "
             f"kept ≥+10%: {summary.get('mfe10_kept', 0)} (no TP by design)\n\n"

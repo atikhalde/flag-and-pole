@@ -405,6 +405,8 @@ def backtest_single_symbol(
     u_cfg = cfg.get("universe", {})
     min_price = float(u_cfg.get("min_price", 0.0))
     max_price = float(u_cfg.get("max_price", float("inf")))
+    # USER FILTER: gap-day close must be > ₹100 (mirrors detect_gap_day)
+    min_signal_price = float(g_cfg.get("min_signal_price", 0.0))
 
     opens = df["Open"].to_numpy(dtype=float)
     highs = df["High"].to_numpy(dtype=float)
@@ -452,6 +454,9 @@ def backtest_single_symbol(
 
         # Stage-3 parity: reject penny / out-of-band prices on the signal day
         if closes[g] < min_price or closes[g] > max_price:
+            continue
+        # USER FILTER: signal close must be > ₹100 (mirror of detect_gap_day)
+        if min_signal_price > 0.0 and closes[g] <= min_signal_price:
             continue
 
         # Rule 4: wait for the pullback to reach the EMA cluster within the window.

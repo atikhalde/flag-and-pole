@@ -384,3 +384,183 @@ def generate_pattern_chart(
     fig.savefig(out, dpi=140, facecolor=BG_FIG)
     plt.close(fig)
     return out
+
+
+# --------------------------------------------------------------------------- #
+# Stage-3B gap-pullback trade-plan chart (same dark theme as Stage-1/2)
+# --------------------------------------------------------------------------- #
+
+def generate_gap_chart(
+    symbol: str,
+    df_daily: pd.DataFrame,
+    output_path: str | Path,
+    plan: Optional[Dict[str, Any]] = None,
+    lookback_bars: int = 60,
+) -> Path:
+    """Annotated gap-pullback chart: candles + EMA9/EMA15 + gap day +
+    pullback window + the trade-plan levels the alert caption prints.
+
+    `plan` is the alert payload (kind: watch/entry/formation/exit/breach/
+    trail) and may carry: gap_date, gap_open_pct, gap_close_pct, prev_close,
+    wait_days, touch_date, entry_date/bounce_date, entry_price, sl_price,
+    final_sl_price, new_sl, exit_date, exit_price, outcome, risk_pct.
+    """
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    plan = dict(plan or {})
+
+    df = df_daily.sort_index().tail(lookback_bars).copy()
+    if df.empty:
+        raise ValueError(f"no bars to chart for {symbol}")
+    n = len(df)
+    dates = [pd.Timestamp(d) for d in df.index]
+    date_to_x = {d.strftime("%Y-%m-%d"): i for i, d in enumerate(dates)}
+    opens = df["Open"].to_numpy(dtype=float)
+    highs = df["High"].to_numpy(dtype=float)
+    lows = df["Low"].to_numpy(dtype=float)
+    closes = df["Close"].to_numpy(dtype=float)
+    vols = df["Volume"].to_numpy(dtype=float) if "Volume" in df.columns else np.zeros(n)
+
+    ema9 = pd.Series(closes).ewm(span=9, adjust=False).mean().to_numpy()
+    ema15 = pd.Series(closes).ewm(span=15, adjust=False).mean().to_numpy()
+
+    fig = plt.figure(figsize=(13.2, 7.6), dpi=140, facecolor=BG_FIG)
+    gs = gridspec.GridSpec(
+        2, 1, height_ratios=[3.4, 1.1], hspace=0.08,
+        left=0.06, right=0.97, top=0.86, bottom=0.09,
+    )
+    ax = fig.add_subplot(gs[0], facecolor=BG_AX)
+    axv = fig.add_subplot(gs[1], sharex=ax, facecolor=BG_AX)
+    for a in (ax, axv):
+        a.grid(True, color=GRID_COL, linewidth=0.6, alpha=0.6)
+        for spine in a.spines.values():
+            spine.set_color("#263040")
+            spine.set_linewidth(0.8)
+
+    # --- gap day + pullback window shading -------------------------------
+    gap_x = date_to_x.get(str(plan.get("gap_date") or "")[:10])
+    if gap_x is not None:
+        ax.axvspan(gap_x - 0.4, gap_x + 0.4, color=UP_COL, alpha=0.10, zorder=1)
+        gap_lbl = f"GAP"
+        if plan.get("gap_open_pct") is not None:
+            gap_lbl += f" +{float(plan['gap_open_pct']):.1f}%"
+        ax.annotate(
+            gap_lbl, xy=(gap_x, highs[gap_x]), xytext=(0, 14),
+            textcoords="offset points", ha="center", color=UP_COL,
+            fontsize=8.5, fontweight="bold",
+        )
+        window = int(plan.get("wait_days") is not None and 4 or 4)
+        window = int(plan.get("wait_window", window))
+        win_end = min(n - 1, gap_x + max(1, window))
+        if win_end > gap_x:
+            ax.axvspan(gap_x + 0.4, win_end + 0.5, color=SHELF_BG, alpha=0.05, zorder=1)
+            ax.annotate(
+                f"pullback window ≤{window}d",
+                xy=((gap_x + 1 + win_end) / 2.0, lows[min(n - 1, win_end)]),
+                xytext=(0, -16), textcoords="offset points", ha="center",
+                color=TEXT_MUTED, fontsize=7.6,
+            )
+
+    # --- candles + EMAs ---------------------------------------------------
+    for i in range(n):
+        col = UP_COL if closes[i] >= opens[i] else DOWN_COL
+        ax.plot([i, i], [lows[i], highs[i]], color=col, linewidth=0.9, zorder=2)
+        lo, hi = min(opens[i], closes[i]), max(opens[i], closes[i])
+        if hi - lo < 1e-9:
+            hi = lo + max(highs[i] * 0.001, 0.05)
+        ax.plot([i, i], [lo, hi], color=col, linewidth=4.0, solid_capstyle="butt", zorder=3)
+    ax.plot(range(n), ema9, color="#f59e0b", linewidth=1.3, label="EMA9", zorder=4)
+    ax.plot(range(n), ema15, color="#38bdf8", linewidth=1.3, label="EMA15", zorder=4)
+
+    # --- trade-plan levels ------------------------------------------------
+    def _level(price: Any, color: str, label: str, style: str = "--") -> None:
+        try:
+            p = float(price)
+        except (TypeError, ValueError):
+            return
+        if p <= 0:
+            return
+        ax.axhline(p, color=color, linewidth=1.2, linestyle=style, alpha=0.9, zorder=5)
+        ax.annotate(
+            f"{label} ₹{p:,.2f}", xy=(n - 1, p), xytext=(4, 3),
+            textcoords="offset points", color=color, fontsize=7.8,
+            fontweight="bold", va="bottom",
+        )
+
+    _level(plan.get("entry_price"), UP_COL, "Entry")
+    _level(plan.get("sl_price"), STOP_COL, "SL")
+    final_sl = plan.get("final_sl_price") or plan.get("new_sl")
+    if final_sl and plan.get("kind") in ("trail", "breach", "exit"):
+        _level(final_sl, "#f97316", "Trail SL", style="-.")
+    if plan.get("kind") == "trail":
+        _level(plan.get("new_sl"), "#f97316", "New SL", style="-.")
+
+    # --- event markers ----------------------------------------------------
+    def _mark(day: Any, price: Any, marker: str, color: str, label: str, above: bool = False) -> None:
+        x = date_to_x.get(str(day or "")[:10])
+        try:
+            p = float(price)
+        except (TypeError, ValueError):
+            return
+        if x is None or p <= 0:
+            return
+        ax.plot([x], [p], marker=marker, color=color, markersize=8, zorder=6,
+                markeredgecolor="#0d1117", markeredgewidth=0.8)
+        ax.annotate(
+            label, xy=(x, p), xytext=(0, 10 if above else -14),
+            textcoords="offset points", ha="center", color=color,
+            fontsize=7.8, fontweight="bold",
+        )
+
+    _mark(plan.get("touch_date"), None if gap_x is None else lows[gap_x], "v", "#38bdf8", "touch", above=False)
+    entry_x = date_to_x.get(str(plan.get("entry_date") or plan.get("bounce_date") or "")[:10])
+    if entry_x is not None:
+        _mark(plan.get("entry_date") or plan.get("bounce_date"), lows[entry_x], "^", UP_COL,
+              f"ENTRY ₹{float(plan.get('entry_price') or 0):,.2f}", above=False)
+    if plan.get("kind") in ("exit", "breach") and plan.get("exit_date"):
+        _mark(plan.get("exit_date"), plan.get("exit_price"), "X", STOP_COL,
+              f"EXIT ₹{float(plan.get('exit_price') or 0):,.2f}", above=True)
+    if plan.get("kind") == "breach" and plan.get("live_price"):
+        ax.plot([n - 1], [float(plan["live_price"])], marker="X", color=STOP_COL,
+                markersize=9, zorder=6, markeredgecolor="#0d1117", markeredgewidth=0.8)
+
+    # --- title / info -----------------------------------------------------
+    kind = str(plan.get("kind") or "watch")
+    kind_lbl = {
+        "watch": "Gap Watch", "entry": "Trade Plan", "forming": "Trade Plan (forming)",
+        "exit": "Trade Plan (closed)", "breach": "Trade Plan (stop breach)",
+        "trail": "Trade Plan (trail)",
+    }.get(kind, "Trade Plan")
+    title = f"NSE:{symbol} — {kind_lbl}"
+    bits = []
+    if plan.get("gap_date"):
+        bits.append(f"gap {plan['gap_date']}")
+    if plan.get("gap_close_pct") is not None:
+        bits.append(f"close +{float(plan['gap_close_pct']):.2f}%")
+    if plan.get("wait_days") is not None:
+        bits.append(f"wait {plan['wait_days']}d")
+    if plan.get("risk_pct") is not None:
+        bits.append(f"risk {float(plan['risk_pct']):.2f}%")
+    if plan.get("outcome"):
+        bits.append(str(plan["outcome"]).replace("_", " ").title())
+    subtitle = "  •  ".join(bits) if bits else "daily candles with EMA9/EMA15"
+    fig.text(0.06, 0.955, title, color=TEXT_MAIN, fontsize=12.0, fontweight="bold", va="top")
+    fig.text(0.06, 0.918, subtitle, color=TEXT_MUTED, fontsize=8.6, va="top")
+
+    # --- volume + x labels ------------------------------------------------
+    vcols = [UP_COL if closes[i] >= opens[i] else DOWN_COL for i in range(n)]
+    axv.bar(range(n), vols, color=vcols, alpha=0.55, width=0.7)
+    axv.set_ylabel("Volume", color=TEXT_MUTED, fontsize=8)
+    axv.tick_params(colors=TEXT_MUTED, labelsize=8)
+    ax.tick_params(colors=TEXT_MUTED, labelsize=8)
+    ax.legend(loc="upper left", fontsize=8, framealpha=0.25, labelcolor=TEXT_MAIN)
+    step = max(1, n // 8)
+    ax.set_xticks(list(range(0, n, step)))
+    ax.set_xticklabels([dates[i].strftime("%d %b") for i in range(0, n, step)], fontsize=8)
+    ax.set_xlim(-0.7, n - 0.3)
+    pad = max((highs.max() - lows.min()) * 0.06, 0.5)
+    ax.set_ylim(lows.min() - pad, highs.max() + pad)
+
+    fig.savefig(out, dpi=140, facecolor=BG_FIG)
+    plt.close(fig)
+    return out

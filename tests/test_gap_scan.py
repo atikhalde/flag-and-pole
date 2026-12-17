@@ -303,6 +303,14 @@ class TestAlertsAndQueues(unittest.TestCase):
         watch = format_watch_alert(cand, self.cfg)
         self.assertIn("GAP WATCH", watch)
         self.assertIn("ABC", watch)
+        # Stage-1/2 format: header link + TRADE PLAN block with plan bullets
+        linked = format_watch_alert(cand, self.cfg, "https://www.tradingview.com/chart/?symbol={symbol}")
+        self.assertIn("<a href='https://www.tradingview.com/chart/?symbol=ABC'>ABC</a>", linked)
+        self.assertIn("🎯 <b>TRADE PLAN", watch)
+        self.assertIn("• <b>Entry:</b>", watch)
+        self.assertIn("• <b>Stop Loss:</b>", watch)
+        self.assertIn("• <b>Trail:</b>", watch)
+        self.assertIn("• <b>Exit:</b>", watch)
 
         entry = dict(cand, touch_date="2026-01-06", touch_ema="EMA9/EMA15",
                      bounce_date="2026-01-07", wait_days=2, entry_date="2026-01-07",
@@ -311,6 +319,8 @@ class TestAlertsAndQueues(unittest.TestCase):
         self.assertIn("ENTRY", cap)
         self.assertIn("106.50", cap)
         self.assertIn("risk <b>4.28%</b>", cap)
+        self.assertIn("🎯 <b>TRADE PLAN:</b>", cap)
+        self.assertIn("• <b>Entry:</b> ₹106.50", cap)
         forming = format_entry_alert(entry, self.cfg, forming=True)
         self.assertIn("FORMING", forming)
 
@@ -324,6 +334,33 @@ class TestAlertsAndQueues(unittest.TestCase):
         res_gap = dict(res, exit_price=100.0, final_sl_price=105.0, gap_through=True, return_pct=-6.1)
         exg = format_exit_alert(pos, res_gap, self.cfg)
         self.assertIn("gapped through", exg)
+
+    def test_entry_decision_user_filters(self) -> None:
+        """Legacy queued candidates must clear signal-price + mcap floors."""
+        df = _df(_entry_bars()[:42])      # last bar = the bounce day
+        ema9, ema15 = compute_ema_for(df, self.cfg)
+        cand = {"symbol": "ABC", "gap_date": str(df.index[40].date()), "signal_close": 107.0}
+
+        ok = entry_decision(df, ema9, ema15, cand, self.cfg, market_cap_cr=5000.0)
+        self.assertEqual(ok["status"], "entry")
+
+        poor_mcap = entry_decision(df, ema9, ema15, cand, self.cfg, market_cap_cr=800.0)
+        self.assertEqual(poor_mcap["status"], "rejected")
+        self.assertEqual(poor_mcap["reason"], "market_cap")
+
+        # unquoted (None) fails open
+        unverified = entry_decision(df, ema9, ema15, cand, self.cfg, market_cap_cr=None)
+        self.assertEqual(unverified["status"], "entry")
+
+        penny_signal = dict(cand, signal_close=95.0)
+        rejected = entry_decision(df, ema9, ema15, penny_signal, self.cfg, market_cap_cr=5000.0)
+        self.assertEqual(rejected["status"], "rejected")
+        self.assertEqual(rejected["reason"], "signal_price")
+
+        # missing signal_close (older state files) fails open
+        legacy = entry_decision(df, ema9, ema15, {"symbol": "ABC", "gap_date": cand["gap_date"]},
+                                self.cfg, market_cap_cr=5000.0)
+        self.assertEqual(legacy["status"], "entry")
 
     def test_group_candidates_orders_by_gap_date(self) -> None:
         queue = group_candidates([
@@ -357,7 +394,7 @@ class TestEodRunnerWiring(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _run(self):
+    def _run(self, chart_raises: bool = False):
         import src.run_gap_scan as m
 
         gap_df = _df(_entry_bars()[:41])          # ALPHA: last bar = its gap day
@@ -377,10 +414,19 @@ class TestEodRunnerWiring(unittest.TestCase):
         def fake_notifier(*a, **k):
             inst = MagicMock()
             inst.send_message.side_effect = lambda text: self.sent.append(text) or True
+            inst.send_photo.side_effect = lambda path, text: self.sent.append(text) or True
             return inst
 
+        self.chart_mock = (
+            MagicMock(side_effect=RuntimeError("boom"))
+            if chart_raises
+            else MagicMock(return_value=Path("charts/GAP_test.png"))
+        )
+        chart_patch = patch.object(m, "generate_gap_chart", self.chart_mock)
         with patch.object(m, "fetch_nse_universe", return_value=(["ALPHA", "BETA"], {"ALPHA": "Alpha Ltd", "BETA": "Beta Ltd"})), \
              patch.object(m, "fetch_daily_batch", return_value={"ALPHA": gap_df, "BETA": entry_df}), \
+             patch.object(m, "fetch_market_cap_cr", return_value=5000.0), \
+             chart_patch, \
              patch.object(m, "TelegramNotifier", side_effect=fake_notifier):
             from src.run_gap_scan import run_gap_scan
             return run_gap_scan(self.cfg, force=True)
@@ -393,6 +439,8 @@ class TestEodRunnerWiring(unittest.TestCase):
         self.assertEqual(summary["positions_open"], 1)
         self.assertEqual(summary["candidates_pending"], 1) # ALPHA still waiting
         self.assertEqual(len(self.sent), 2)                # watch + entry
+        self.assertEqual(self.chart_mock.call_count, 2)    # both delivered as trade-plan charts
+        self.assertEqual(summary.get("charts_sent", 0), 2)
 
         state = json.loads((self.state_dir / "gap_candidates.json").read_text())
         self.assertEqual(state["candidates"][0]["symbol"], "ALPHA")
@@ -409,6 +457,13 @@ class TestEodRunnerWiring(unittest.TestCase):
         self.assertGreaterEqual(summary2["suppressed_by_dedup"], 1)
         positions2 = json.loads((self.state_dir / "gap_positions.json").read_text())
         self.assertEqual(len(positions2["positions"]), 1)  # no duplicate position
+
+    def test_chart_failure_falls_back_to_text(self) -> None:
+        summary = self._run(chart_raises=True)
+        self.assertFalse(summary.get("aborted", False))
+        self.assertEqual(self.chart_mock.call_count, 2)    # chart attempted for both alerts
+        self.assertEqual(len(self.sent), 2)                # both delivered as text anyway
+        self.assertEqual(summary.get("charts_sent", 0), 0)
 
 
 class TestLiveRunnerWiring(unittest.TestCase):
@@ -457,9 +512,12 @@ class TestLiveRunnerWiring(unittest.TestCase):
         def fake_notifier(*a, **k):
             inst = MagicMock()
             inst.send_message.side_effect = lambda text: self.sent.append(text) or True
+            inst.send_photo.side_effect = lambda path, text: self.sent.append(text) or True
             return inst
 
         with patch.object(m, "fetch_daily_batch", return_value={"BETA": df}), \
+             patch.object(m, "fetch_market_cap_cr", return_value=5000.0), \
+             patch.object(m, "generate_gap_chart", return_value=Path("charts/GAP_test.png")), \
              patch.object(m, "TelegramNotifier", side_effect=fake_notifier):
             summary = m.run_gap_live_scan(self.cfg, force=True)
 
@@ -477,6 +535,61 @@ class TestLiveRunnerWiring(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
 
 
+class TestGapChart(unittest.TestCase):
+    """Stage-1/2-style annotated trade-plan chart for Stage-3B alerts."""
+
+    def test_entry_plan_renders_png(self) -> None:
+        from src.chart_generator import generate_gap_chart
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "GAP_ABC_entry.png"
+            path = generate_gap_chart(
+                symbol="ABC",
+                df_daily=_df(_entry_bars()),
+                output_path=out,
+                plan={
+                    "kind": "entry",
+                    "gap_date": str(_df(_entry_bars()).index[40].date()),
+                    "gap_open_pct": 6.0,
+                    "gap_close_pct": 7.0,
+                    "touch_date": str(_df(_entry_bars()).index[41].date()),
+                    "entry_date": str(_df(_entry_bars()).index[41].date()),
+                    "entry_price": 104.0,
+                    "sl_price": 100.85,
+                    "risk_pct": 3.03,
+                    "wait_days": 1,
+                },
+            )
+            self.assertTrue(path.exists())
+            self.assertGreater(path.stat().st_size, 10_000)
+
+    def test_watch_plan_without_entry_renders(self) -> None:
+        from src.chart_generator import generate_gap_chart
+
+        df = _df(_entry_bars()[:41])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "GAP_ABC_watch.png"
+            path = generate_gap_chart(
+                symbol="ABC", df_daily=df, output_path=out,
+                plan={"kind": "watch", "gap_date": str(df.index[40].date()),
+                      "gap_open_pct": 6.0, "gap_close_pct": 7.0},
+            )
+            self.assertTrue(path.exists())
+            self.assertGreater(path.stat().st_size, 5_000)
+
+    def test_empty_df_raises_for_text_fallback(self) -> None:
+        from src.chart_generator import generate_gap_chart
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                generate_gap_chart(
+                    symbol="ABC",
+                    df_daily=pd.DataFrame(columns=["Open", "High", "Low", "Close"]),
+                    output_path=Path(tmp) / "x.png",
+                    plan={"kind": "watch"},
+                )
+
+
 class TestConfig(unittest.TestCase):
     def test_gap_scanner_section_and_gates(self) -> None:
         cfg = load_config()
@@ -484,12 +597,19 @@ class TestConfig(unittest.TestCase):
         self.assertTrue(s["alert_on_discovery"])
         self.assertTrue(s["live_enabled"])
         self.assertEqual(s["max_watchlist"], 80)
+        self.assertEqual(s["max_chart_alerts"], 12)
         g = cfg["gap_pullback"]
         self.assertEqual(g["min_risk_pct"], 3.0)
         self.assertEqual(g["max_risk_pct"], 25.0)
         self.assertEqual(g["max_wait_days"], 4)
         self.assertEqual(g["allowed_gap_dows"], ["Mon", "Wed"])
         self.assertEqual(g["max_hold_days"], 15)      # v6: 15-session hold cap (horizon study)
+        # USER FILTERS: price > ₹100 and market cap > ₹1000 Cr
+        self.assertEqual(g["min_signal_price"], 100.0)
+        self.assertEqual(g["min_market_cap_cr"], 1000.0)
+        f = cfg["fetcher"]
+        self.assertEqual(f["market_cap_cache_days"], 7)
+        self.assertEqual(f["min_mcap_coverage_pct"], 50.0)
 
 
 if __name__ == "__main__":
