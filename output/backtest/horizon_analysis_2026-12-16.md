@@ -1,6 +1,6 @@
 # Stage-3B Trade Horizon & TP-Ladder Analysis
 
-- Generated: **2026-12-17 11:34 IST**
+- Generated: **2026-12-17 11:44 IST**
 - Window: signals 2021-12-17 → 2026-12-16 (data 2021-08-19 → 2026-12-18)
 - Universe: 2445 requested / 2445 fetched
 - Horizons: [3, 5, 15, 30, 50] sessions after entry (close vs entry price)
@@ -63,7 +63,7 @@
 
 | T | n | cens | avg % | med % | win% | ≥4.5% | ≥10% | ≥18% | PF g/n | avg R | beat actual% |
 |---|---|------|-------|-------|------|-------|------|------|--------|-------|--------------|
-| 3 | 3377 | 4 | +0.56 | -0.16 | 47.9 | 20.8 | 7.4 | 1.3 | 1.28 / 1.15 | 0.12 | 63.4 |
+| 3 | 3377 | 4 | +0.56 | -0.17 | 47.9 | 20.8 | 7.4 | 1.3 | 1.28 / 1.15 | 0.12 | 63.4 |
 | 5 | 3370 | 11 | +0.75 | -0.38 | 47.4 | 24.6 | 10.8 | 3.6 | 1.3 / 1.19 | 0.13 | 59.6 |
 | 15 | 3339 | 42 | +2.14 | +0.10 | 50.6 | 35.5 | 22.7 | 10.6 | 1.57 / 1.49 | 0.45 | 45.4 |
 | 30 | 3266 | 115 | +2.79 | +0.30 | 50.8 | 39.1 | 27.4 | 16.1 | 1.54 / 1.48 | 0.56 | 49.2 |
@@ -238,4 +238,4 @@
 - Gate-fail sells at d3 close: n=136 avg +2.18% WR 73.5%
 - Rule (no cap) outcomes: {"EMA_BREAK_EXIT": 88, "GATE_EXIT": 136, "SL_HIT": 56}
 
-_Elapsed 200.4s · engine: zero-look-ahead Stage-3B walk-forward_
+_Elapsed 179.5s · engine: zero-look-ahead Stage-3B walk-forward_
