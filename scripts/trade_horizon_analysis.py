@@ -50,8 +50,10 @@ from src.horizon_analysis import (
     aggregate_gate_kpis,
     aggregate_horizons,
     aggregate_ladder_kpis,
+    aggregate_mfe_grid,
     aggregate_time_kpis,
     enrich_trade,
+    walk_gate_ratchet,
 )
 from src.market_hours import now_ist
 from src.run_gap_backtest import _compute_warmup_bounds
@@ -95,6 +97,46 @@ CONFIG_OVERRIDES: Dict[str, Dict[str, Any]] = {
         "max_risk_pct": 0.0,
     },
 }
+
+# MFE-capture grid (repo_v5 only): stop-stack combinations that could book
+# more of each trade's maximum favorable excursion — chandelier trail
+# (peak - k*R ratcheted daily) x calendar floors x hold cap. The day-3 gate
+# is EXCLUDED (measured: -31% expectancy); gate is off in every combo.
+FLOOR_SETS = {
+    "none": (),
+    "be": ((4, 0.0),),
+    "be1": ((4, 0.0), (8, 1.0)),
+    "tiers": ((4, 0.0), (8, 1.0), (14, 2.0), (22, 3.0)),
+}
+GRID_COMBOS: List[Dict[str, Any]] = [
+    {
+        "chand": ck,
+        "floors": FLOOR_SETS[fname],
+        "floors_name": fname,
+        "cap": cap,
+        "pct_keep": None,
+        "label": f"chand={ck:g}R floors={fname} cap={cap or 'none'}",
+    }
+    for ck in (0.0, 1.0, 1.5, 2.0)
+    for fname in ("none", "be", "be1", "tiers")
+    for cap in (0, 15)
+]
+# Round 2: the two directions the first grid left untested —
+# (a) BE from d1/d2 (decomposition: losers' peaks = 19% of SigmaMFE and a
+#     perfect BE would be worth +9.4pp capture; earlier arm = more of it
+#     saved, more winner shakeouts),
+# (b) %-of-peak give-back floors (winners' peak->exit give-back = 30% of
+#     SigmaMFE; keep 50/60% of whatever peak was seen).
+GRID_COMBOS += [
+    {"chand": 0.0, "floors": ((1, 0.0),), "floors_name": "be_d1", "cap": 15,
+     "pct_keep": None, "label": "chand=0R floors=be_d1 cap=15"},
+    {"chand": 0.0, "floors": ((2, 0.0),), "floors_name": "be_d2", "cap": 15,
+     "pct_keep": None, "label": "chand=0R floors=be_d2 cap=15"},
+    {"chand": 0.0, "floors": (), "floors_name": "none", "cap": 15,
+     "pct_keep": 0.6, "label": "chand=0R pct_keep=0.6 cap=15"},
+    {"chand": 0.0, "floors": (), "floors_name": "none", "cap": 15,
+     "pct_keep": 0.5, "label": "chand=0R pct_keep=0.5 cap=15"},
+]
 
 CONFIG_LABELS = {
     "repo_v5": "A: repo v5 (live rules: gap5-8 Mon/Wed, ₹100-2k, wait<=4, deep touch, risk 3-25%)",
@@ -220,6 +262,44 @@ def run_analysis(
         ladder = aggregate_ladder_kpis(rows, cost_pct)
         time_k = aggregate_time_kpis(rows, cost_pct)
         gate_k = aggregate_gate_kpis(rows, cost_pct)
+
+        # MFE-capture grid: stop-stack combos on the live-config trades only
+        mfe_grid = None
+        if name == "repo_v5":
+            for row in rows:
+                df_d = daily_map.get(row.get("symbol"))
+                if df_d is None or not row.get("enrich_ok"):
+                    row["gq"] = None
+                    continue
+                try:
+                    entry_idx = int(df_d.index.get_loc(pd.Timestamp(row["entry_date"])))
+                    ema9, _ = compute_ema_pairs(
+                        df_d["Close"].to_numpy(dtype=float),
+                        int(g_n.get("ema_fast", 9)),
+                        int(g_n.get("ema_slow", 15)),
+                    )
+                except Exception:  # noqa: BLE001
+                    row["gq"] = None
+                    continue
+                gq = []
+                for cb in GRID_COMBOS:
+                    res = walk_gate_ratchet(
+                        df=df_d, ema9=ema9, entry_idx=entry_idx,
+                        entry_price=float(row["entry_price"]),
+                        sl_init=float(row["sl_price"]),
+                        sl_buffer_pct=sl_buffer,
+                        gate_r=None,                 # gate excluded from the grid
+                        floors=cb["floors"],
+                        max_hold_days=cb["cap"],
+                        chand_k=cb["chand"],
+                        pct_keep=cb.get("pct_keep"),
+                    )
+                    if res["gr_outcome"] == "OPEN":
+                        gq.append(None)
+                    else:
+                        gq.append([res["gr_ret_pct"], res["gr_r"], res["gr_mfe_pct"]])
+                row["gq"] = gq
+            mfe_grid = aggregate_mfe_grid(rows, cost_pct, GRID_COMBOS)
         exp = EXPECTED_N.get(name)
         results[name] = {
             "label": CONFIG_LABELS[name],
@@ -235,6 +315,7 @@ def run_analysis(
             "ladder": ladder,
             "time_ladder": time_k,
             "gate_ratchet": gate_k,
+            "mfe_grid": mfe_grid,
             "trades": rows,
             "scan_seconds": round(time.time() - t_scan, 1),
         }
@@ -344,6 +425,39 @@ def _fmt_gate_table(res: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _fmt_mfe_grid(res: Dict[str, Any]) -> str:
+    grid = res.get("mfe_grid") or {}
+    actual = grid.get("actual", {})
+    lines = [
+        "| variant | n | WR% | avg R | PF net | avg net% | MaxDD R | capture% | kept10% |",
+        "|---|---|------|-------|--------|----------|---------|----------|---------|",
+    ]
+    if actual:
+        lines.append(
+            f"| **actual (v6 baseline)** | {actual['n']} | {actual['win_rate_pct']:.1f} | "
+            f"{actual['avg_r']:+.2f} | {actual.get('pf_net', '-')} | {actual['avg_net_pct']:+.2f} | "
+            f"{actual['maxdd_r']} | {actual.get('capture_pct', '-')} | {actual.get('kept10_pct', '-')} |"
+        )
+    ranked = sorted(
+        grid.get("combos", []),
+        key=lambda c: c.get("avg_net_pct", -99),
+        reverse=True,
+    )
+    for c in ranked[:10]:
+        lines.append(
+            f"| {c['label']} | {c['n']} | {c['win_rate_pct']:.1f} | {c['avg_r']:+.2f} | "
+            f"{c.get('pf_net', '-')} | {c['avg_net_pct']:+.2f} | {c['maxdd_r']} | "
+            f"{c.get('capture_pct', '-')} | {c.get('kept10_pct', '-')} |"
+    )
+    lines.append("")
+    lines.append(
+        f"_capture% = Σexit / ΣMFE (share of favorable excursion booked); "
+        f"kept10% = trades with MFE ≥10% that finished ≥+10%. "
+        f"All {len(grid.get('combos', []))} combos in the JSON._"
+    )
+    return "\n".join(lines)
+
+
 def render_markdown(result: Dict[str, Any]) -> str:
     meta = result["meta"]
     out = [
@@ -396,6 +510,13 @@ def render_markdown(result: Dict[str, Any]) -> str:
             _fmt_gate_table(res),
             "",
         ]
+        if res.get("mfe_grid"):
+            out += [
+                "### MFE-capture grid (chandelier × floors × cap, gate off)",
+                "",
+                _fmt_mfe_grid(res),
+                "",
+            ]
     out.append(f"_Elapsed {meta['elapsed_s']}s · engine: zero-look-ahead Stage-3B walk-forward_")
     return "\n".join(out)
 
