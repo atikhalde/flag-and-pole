@@ -1,8 +1,8 @@
 # Stage-3B Trade Horizon & TP-Ladder Analysis
 
-- Generated: **2026-12-17 11:44 IST**
+- Generated: **2026-12-17 12:14 IST**
 - Window: signals 2021-12-17 → 2026-12-16 (data 2021-08-19 → 2026-12-18)
-- Universe: 2445 requested / 2445 fetched
+- Universe: 2445 requested / 2444 fetched
 - Horizons: [3, 5, 15, 30, 50] sessions after entry (close vs entry price)
 - TP ladder: TP1 +4.5% book45→BE, TP2 +10.0% book30→trail TP1, TP3 +18.0% ride25 (cost 0.25% round trip)
 - Time ladder: TP1 = close of session 3, TP2 = close of session 5, TP3 = close of session 15 (book 45/30/25)
@@ -54,51 +54,69 @@
 - Gate-fail sells at d3 close: n=136 avg +2.18% WR 73.5%
 - Rule (no cap) outcomes: {"EMA_BREAK_EXIT": 87, "GATE_EXIT": 136, "SL_HIT": 56}
 
+### MFE-capture grid (chandelier × floors × cap, gate off)
+
+| variant | n | WR% | avg R | PF net | avg net% | MaxDD R | capture% | kept10% |
+|---|---|------|-------|--------|----------|---------|----------|---------|
+| **actual (v6 baseline)** | 279 | 63.8 | +1.41 | 6.01 | +8.22 | -33.2 | 51.3 | 66.7 |
+| chand=0R floors=none cap=15 | 279 | 63.8 | +1.41 | 6.01 | +8.22 | -33.2 | 51.3 | 66.7 |
+| chand=0R floors=be cap=15 | 279 | 55.6 | +1.38 | 7.11 | +7.99 | -28.6 | 52.8 | 68.8 |
+| chand=0R floors=none cap=none | 279 | 63.4 | +1.33 | 5.69 | +7.72 | -29.5 | 42.0 | 59.4 |
+| chand=0R floors=be1 cap=15 | 279 | 57.7 | +1.31 | 7.07 | +7.62 | -23.8 | 52.9 | 64.4 |
+| chand=0R floors=be cap=none | 279 | 55.6 | +1.31 | 6.78 | +7.56 | -24.8 | 43.5 | 62.6 |
+| chand=0R floors=tiers cap=15 | 279 | 57.7 | +1.30 | 7.0 | +7.54 | -24.1 | 52.4 | 62.4 |
+| chand=0R floors=be1 cap=none | 279 | 57.7 | +1.28 | 6.92 | +7.43 | -20.0 | 45.4 | 61.7 |
+| chand=0R floors=tiers cap=none | 279 | 57.7 | +1.27 | 6.88 | +7.38 | -24.1 | 46.3 | 62.4 |
+| chand=2R floors=none cap=15 | 279 | 65.2 | +1.21 | 5.72 | +7.37 | -24.1 | 49.1 | 63.3 |
+| chand=2R floors=none cap=none | 279 | 64.9 | +1.22 | 5.63 | +7.26 | -22.8 | 43.7 | 57.1 |
+
+_capture% = Σexit / ΣMFE (share of favorable excursion booked); kept10% = trades with MFE ≥10% that finished ≥+10%. All 32 combos in the JSON._
+
 ## B: loose pre-validation (wait<=10, any DOW/price, no risk band, EMA9-only touches)
 
-- **n = 3381** (expected 3375 → **OK**)
-- Win rate **29.3%** | PF gross **1.21** / net **1.12** | avg **+0.63%** (+0.14R) | avg hold 7.0d
+- **n = 3379** (expected 3375 → **OK**)
+- Win rate **29.4%** | PF gross **1.21** / net **1.12** | avg **+0.63%** (+0.14R) | avg hold 7.0d
 
 ### Fixed-horizon returns (close at entry+T vs entry)
 
 | T | n | cens | avg % | med % | win% | ≥4.5% | ≥10% | ≥18% | PF g/n | avg R | beat actual% |
 |---|---|------|-------|-------|------|-------|------|------|--------|-------|--------------|
-| 3 | 3377 | 4 | +0.56 | -0.17 | 47.9 | 20.8 | 7.4 | 1.3 | 1.28 / 1.15 | 0.12 | 63.4 |
-| 5 | 3370 | 11 | +0.75 | -0.38 | 47.4 | 24.6 | 10.8 | 3.6 | 1.3 / 1.19 | 0.13 | 59.6 |
-| 15 | 3339 | 42 | +2.14 | +0.10 | 50.6 | 35.5 | 22.7 | 10.6 | 1.57 / 1.49 | 0.45 | 45.4 |
-| 30 | 3266 | 115 | +2.79 | +0.30 | 50.8 | 39.1 | 27.4 | 16.1 | 1.54 / 1.48 | 0.56 | 49.2 |
-| 50 | 3223 | 158 | +5.76 | +1.56 | 53.6 | 43.9 | 34.5 | 23.1 | 2.04 / 1.97 | 1.29 | 52.5 |
+| 3 | 3375 | 4 | +0.57 | -0.16 | 47.9 | 20.8 | 7.4 | 1.3 | 1.28 / 1.15 | 0.12 | 63.3 |
+| 5 | 3368 | 11 | +0.75 | -0.38 | 47.4 | 24.6 | 10.8 | 3.6 | 1.3 / 1.19 | 0.13 | 59.6 |
+| 15 | 3337 | 42 | +2.14 | +0.10 | 50.6 | 35.5 | 22.7 | 10.6 | 1.57 / 1.49 | 0.45 | 45.3 |
+| 30 | 3264 | 115 | +2.79 | +0.30 | 50.8 | 39.1 | 27.5 | 16.1 | 1.54 / 1.48 | 0.56 | 49.2 |
+| 50 | 3221 | 158 | +5.76 | +1.56 | 53.6 | 43.9 | 34.5 | 23.1 | 2.04 / 1.98 | 1.29 | 52.5 |
 
 ### TP-ladder overlay vs actual no-TP exit
 
 - TP touch rates: **TP1 51.6%** · **TP2 25.2%** · **TP3 11.6%**
-- Actual (no TP): {"n": 3370, "win_rate_pct": 29.3, "avg_pct": 0.62, "median_pct": -2.44, "pf_gross": 1.21, "pf_net": 1.12, "sum_pct": 2092.7}
-- With TP ladder: {"n": 3370, "win_rate_pct": 50.5, "avg_pct": 0.38, "median_pct": 0.42, "pf_gross": 1.18, "pf_net": 1.06, "sum_pct": 1281.4}
-- Ladder outcomes: {"OPEN": 10, "PARTIAL_EXIT": 1420, "SL_HIT": 1624, "TIME_EXIT": 327}
+- Actual (no TP): {"n": 3368, "win_rate_pct": 29.3, "avg_pct": 0.63, "median_pct": -2.44, "pf_gross": 1.21, "pf_net": 1.12, "sum_pct": 2106.4}
+- With TP ladder: {"n": 3368, "win_rate_pct": 50.5, "avg_pct": 0.38, "median_pct": 0.43, "pf_gross": 1.18, "pf_net": 1.06, "sum_pct": 1288.4}
+- Ladder outcomes: {"OPEN": 10, "PARTIAL_EXIT": 1419, "SL_HIT": 1623, "TIME_EXIT": 327}
 
 ### Time-ladder overlay (TP1 = d3, TP2 = d5, TP3 = d15; book 45/30/25)
 
 | variant | n | win% | avg % | med % | PF gross/net | Σ % |
 |---|---|------|-------|-------|--------------|-----|
-| actual (engine, no TP) | 3370 | 29.3 | +0.62 | -2.44 | 1.21 / 1.12 | +2092.7 |
-| price ladder (+4.5/10/18%) | 3370 | 50.5 | +0.38 | +0.42 | 1.18 / 1.06 | +1281.4 |
-| time books on actual path | 3370 | 39.6 | +0.41 | -1.47 | 1.18 / 1.06 | +1365.5 |
-| time-ladder walk (SL→BE→trail) | 3370 | 41.5 | +0.45 | -0.99 | 1.21 / 1.09 | +1507.4 |
+| actual (engine, no TP) | 3368 | 29.3 | +0.63 | -2.44 | 1.21 / 1.12 | +2106.4 |
+| price ladder (+4.5/10/18%) | 3368 | 50.5 | +0.38 | +0.43 | 1.18 / 1.06 | +1288.4 |
+| time books on actual path | 3368 | 39.7 | +0.41 | -1.47 | 1.18 / 1.07 | +1378.4 |
+| time-ladder walk (SL→BE→trail) | 3368 | 41.5 | +0.45 | -0.98 | 1.22 / 1.09 | +1518.6 |
 
-- Book execution: walk survived to d3 **65.6%** · d5 **27.5%** · d15 **10.7%** · overlay avg books/trade **1.16**/3
-- Time-walk outcomes: {"PARTIAL_EXIT": 1848, "SL_HIT": 1160, "TIME_EXIT": 362}
+- Book execution: walk survived to d3 **65.6%** · d5 **27.6%** · d15 **10.7%** · overlay avg books/trade **1.16**/3
+- Time-walk outcomes: {"PARTIAL_EXIT": 1847, "SL_HIT": 1159, "TIME_EXIT": 362}
 
 ### Day-3 gate + ratchet trail (full quantity, no partials)
 
 | variant | n | WR% | avg R | PF net | avg net% | MaxDD R | top10 avg R | max R |
 |---|---|------|-------|--------|----------|---------|-------------|-------|
-| actual (v6 engine) | 3370 | 29.3 | +0.14 | 1.12 | +0.37 | -383.0 | 17.8 | 30.7 |
-| gate+ratchet (as specified, no cap) | 3369 | 39.4 | +0.11 | 1.1 | +0.23 | -212.2 | 22.6 | 40.0 |
-| gate+ratchet + v6 15d cap | 3370 | 39.4 | +0.11 | 1.11 | +0.24 | -189.5 | 17.4 | 30.7 |
+| actual (v6 engine) | 3368 | 29.3 | +0.14 | 1.12 | +0.38 | -383.0 | 17.8 | 30.7 |
+| gate+ratchet (as specified, no cap) | 3367 | 39.4 | +0.11 | 1.1 | +0.23 | -212.3 | 22.6 | 40.0 |
+| gate+ratchet + v6 15d cap | 3368 | 39.4 | +0.11 | 1.11 | +0.24 | -189.5 | 17.4 | 30.7 |
 
-- Gate split: **pass 541** · fail 1669 · pre-gate stop 1160
-- Gate-fail sells at d3 close: n=1669 avg +0.47% WR 53.7%
-- Rule (no cap) outcomes: {"EMA_BREAK_EXIT": 858, "GATE_EXIT": 1669, "SL_HIT": 842}
+- Gate split: **pass 541** · fail 1668 · pre-gate stop 1159
+- Gate-fail sells at d3 close: n=1668 avg +0.47% WR 53.7%
+- Rule (no cap) outcomes: {"EMA_BREAK_EXIT": 858, "GATE_EXIT": 1668, "SL_HIT": 841}
 
 ## C: mid (gap5-8 Mon/Wed, ₹100-2k, wait<=4, NO deep-touch, NO risk cap)
 
@@ -204,7 +222,7 @@
 | 3 | 280 | 1 | +3.79 | +3.87 | 72.1 | 46.1 | 15.7 | 2.1 | 4.36 / 3.95 | 0.65 | 44.3 |
 | 5 | 280 | 1 | +5.24 | +5.71 | 74.6 | 56.4 | 23.2 | 6.8 | 5.22 / 4.82 | 0.87 | 45.7 |
 | 15 | 280 | 1 | +9.47 | +7.81 | 74.3 | 58.9 | 44.3 | 25.4 | 6.3 / 5.97 | 1.64 | 35.0 |
-| 30 | 276 | 5 | +9.08 | +7.37 | 70.3 | 58.3 | 45.3 | 27.2 | 4.26 / 4.09 | 1.62 | 46.7 |
+| 30 | 276 | 5 | +9.08 | +7.37 | 70.3 | 58.3 | 45.3 | 27.2 | 4.26 / 4.08 | 1.62 | 46.7 |
 | 50 | 273 | 8 | +13.26 | +11.53 | 72.2 | 64.1 | 52.4 | 35.9 | 5.9 / 5.69 | 2.32 | 54.9 |
 
 ### TP-ladder overlay vs actual no-TP exit
@@ -238,4 +256,4 @@
 - Gate-fail sells at d3 close: n=136 avg +2.18% WR 73.5%
 - Rule (no cap) outcomes: {"EMA_BREAK_EXIT": 88, "GATE_EXIT": 136, "SL_HIT": 56}
 
-_Elapsed 179.5s · engine: zero-look-ahead Stage-3B walk-forward_
+_Elapsed 221.6s · engine: zero-look-ahead Stage-3B walk-forward_
