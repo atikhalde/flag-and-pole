@@ -10,12 +10,14 @@ import pandas as pd
 from src.gap_backtester import compute_ema_pairs
 from src.horizon_analysis import (
     HORIZONS,
+    aggregate_gate_kpis,
     aggregate_horizons,
     aggregate_ladder_kpis,
     aggregate_time_kpis,
     enrich_trade,
     horizon_returns,
     time_overlay_return,
+    walk_gate_ratchet,
     walk_ladder,
     walk_time_ladder,
 )
@@ -266,6 +268,124 @@ class TestAggregateTimeKpis(unittest.TestCase):
         self.assertEqual(t["book_rates_pct"]["overlay_avg_books"], 1.5)
         self.assertEqual(t["time_walk_outcomes"], {"SL_HIT": 1, "TIME_EXIT": 1})
         self.assertAlmostEqual(t["time_overlay"]["avg_pct"], 2.0, places=1)
+
+
+class TestWalkGateRatchet(unittest.TestCase):
+    """Day-3 gate + ratchet floors: BE d4, +1R d8, +2R d14, +3R d22."""
+
+    ENTRY, SL, R = 100.0, 94.0, 6.0  # R = 6
+
+    @staticmethod
+    def _mk(closes, lows=None, ema_fill=50.0):
+        n = len(closes)
+        lows = lows or [c - 1.0 for c in closes]
+        rows = [(c, c + 1.0, lo, c, 1e6) for c, lo in zip(closes, lows)]
+        return _df(rows), np.full(n, ema_fill)
+
+    def _walk(self, df, ema9, **kw):
+        kw.setdefault("sl_buffer_pct", 0.02)
+        kw.setdefault("max_hold_days", 0)
+        return walk_gate_ratchet(
+            df, ema9, entry_idx=2, entry_price=self.ENTRY, sl_init=self.SL, **kw
+        )
+
+    def test_gate_fail_sells_at_d3_close(self) -> None:
+        # d3 close 104 < entry+1R=106 -> sell at the close, even though +4%
+        closes = [99.0, 99.0, 100.0, 102.0, 103.0, 104.0, 105.0, 106.0]
+        df, ema9 = self._mk(closes)
+        res = self._walk(df, ema9)
+        self.assertEqual(res["gr_gate"], "fail")
+        self.assertEqual(res["gr_outcome"], "GATE_EXIT")
+        self.assertEqual(res["gr_hold_days"], 3)
+        self.assertAlmostEqual(res["gr_ret_pct"], 4.0, places=1)
+
+    def test_gate_pass_then_be_floor_on_d4(self) -> None:
+        # d3 closes 107 >= 106 -> pass; d4 low touches BE (floor armed at d4)
+        closes = [99.0, 99.0, 100.0, 102.0, 104.0, 107.0, 107.0, 107.0]
+        lows = [98.5, 98.5, 99.5, 101.5, 103.5, 106.5, 99.8, 106.5]
+        df, ema9 = self._mk(closes, lows)
+        res = self._walk(df, ema9)
+        self.assertEqual(res["gr_gate"], "pass")
+        self.assertEqual(res["gr_outcome"], "SL_HIT")  # no EMA re-anchor happened
+        self.assertAlmostEqual(res["gr_exit_price"], 100.0, places=2)
+        self.assertAlmostEqual(res["gr_ret_pct"], 0.0, places=1)
+
+    def test_plus1r_floor_governs_from_d8(self) -> None:
+        # floors arm at start of day: d8 raises to 106, d9's low pierces it
+        closes = [99.0, 99.0, 100.0, 102.0, 104.0, 107.0] + [107.0] * 8
+        lows = [98.5, 98.5, 99.5, 101.5, 103.5, 106.5] + [106.5] * 4 + [105.9] + [106.5] * 3
+        # idx: entry=2, d3=5, d4..d7=6..9, d8=10, d9=11 (low 105.9)
+        df, ema9 = self._mk(closes, lows)
+        res = self._walk(df, ema9)
+        self.assertEqual(res["gr_gate"], "pass")
+        self.assertAlmostEqual(res["gr_exit_price"], 106.0, places=2)  # entry+1R
+        self.assertAlmostEqual(res["gr_r"], 1.0, places=1)
+        self.assertEqual(res["gr_max_floor_tier"], 1.0)
+
+    def test_swing_reanchor_governs_above_floor(self) -> None:
+        # ema9 above every close -> daily re-anchor; stop ratchets with lows
+        # and stays ABOVE the BE floor (max, never steps down)
+        closes = [99.0, 99.0, 100.0, 103.0, 105.0, 107.0, 107.0, 107.0]
+        lows = [98.5, 101.0, 101.5, 103.5, 105.5, 106.5, 102.5, 107.0]
+        df, ema9 = self._mk(closes, lows, ema_fill=200.0)
+        res = self._walk(df, ema9)
+        self.assertEqual(res["gr_gate"], "pass")
+        self.assertTrue(res["gr_ema_break"])
+        self.assertEqual(res["gr_outcome"], "EMA_BREAK_EXIT")
+        # d4 stop = swing re-anchor from d3 (~floor(105.5*0.9998)=105.45)?
+        # actually re-anchors each day: after d4 (low 102.5 at idx6=d4)...
+        # exit must be at the swing level, strictly above the BE floor
+        self.assertGreater(res["gr_exit_price"], self.ENTRY)
+
+    def test_no_cap_ends_open_at_data_end(self) -> None:
+        closes = [99.0, 99.0, 100.0, 102.0, 104.0, 107.0] + [108.0] * 4
+        df, ema9 = self._mk(closes)
+        res = self._walk(df, ema9)
+        self.assertEqual(res["gr_gate"], "pass")
+        self.assertEqual(res["gr_outcome"], "OPEN")
+
+    def test_v6_cap_time_exit(self) -> None:
+        # price climbs above every floor tier (+2R=112 by d14) so the cap,
+        # not a stop tier, closes the trade at the d15 close
+        closes = (
+            [99.0, 99.0, 100.0, 102.0, 104.0, 107.0]   # entry=2, d3=107 pass
+            + [107.0] * 4                               # d4-d7  >= BE
+            + [108.0] * 6                               # d8-d13 >= +1R(106)
+            + [114.0] * 6                               # d14-d15 >= +2R(112)
+            + [114.0] * 4                               # data past the cap
+        )
+        df, ema9 = self._mk(closes)
+        res = self._walk(df, ema9, max_hold_days=15)
+        self.assertEqual(res["gr_outcome"], "TIME_EXIT")
+        self.assertEqual(res["gr_hold_days"], 15)
+        self.assertAlmostEqual(res["gr_ret_pct"], 14.0, places=1)
+
+
+class TestAggregateGateKpis(unittest.TestCase):
+    def test_shapes(self) -> None:
+        rows = [
+            {"outcome": "EMA_BREAK_EXIT", "entry_date": "2026-01-05",
+             "return_pct": 10.0, "r_multiple": 2.0,
+             "gr_ret_pct": 12.0, "gr_r": 2.5, "gr_outcome": "EMA_BREAK_EXIT",
+             "gr_gate": "pass",
+             "gc_ret_pct": 11.0, "gc_r": 2.2, "gc_outcome": "TIME_EXIT"},
+            {"outcome": "SL_HIT", "entry_date": "2026-01-06",
+             "return_pct": -5.0, "r_multiple": -1.0,
+             "gr_ret_pct": 1.0, "gr_r": 0.2, "gr_outcome": "GATE_EXIT",
+             "gr_gate": "fail",
+             "gc_ret_pct": -5.0, "gc_r": -1.0, "gc_outcome": "SL_HIT"},
+            {"outcome": "OPEN", "entry_date": "2026-01-07", "return_pct": 0.0},
+        ]
+        g = aggregate_gate_kpis(rows, cost_pct=0.25)
+        self.assertEqual(g["actual_v6"]["n"], 2)
+        self.assertEqual(g["rule_no_cap"]["n"], 2)
+        self.assertEqual(g["rule_v6_cap"]["n"], 2)
+        self.assertEqual(g["gate_split"], {"pass": 1, "fail": 1, "not_reached": 0})
+        self.assertEqual(g["gate_fail_exit"]["n"], 1)
+        self.assertAlmostEqual(g["gate_fail_exit"]["avg_pct"], 1.0, places=1)
+        self.assertEqual(g["rule_outcomes"], {"GATE_EXIT": 1, "EMA_BREAK_EXIT": 1})
+        self.assertIn("maxdd_r", g["actual_v6"])
+        self.assertIn("top10_avg_r", g["rule_no_cap"])
 
 
 if __name__ == "__main__":

@@ -308,6 +308,114 @@ def time_overlay_return(
     }
 
 
+def walk_gate_ratchet(
+    df: pd.DataFrame,
+    ema9: np.ndarray,
+    entry_idx: int,
+    entry_price: float,
+    sl_init: float,
+    sl_buffer_pct: float = 0.02,
+    gate_r: float = 1.0,
+    floors: Tuple[Tuple[int, float], ...] = ((4, 0.0), (8, 1.0), (14, 2.0), (22, 3.0)),
+    max_hold_days: int = 0,
+) -> Dict[str, Any]:
+    """Day-3 gate + ratchet-floor trail, full quantity (no partials).
+
+    The recommended exit stack, as specified:
+
+      * Days 1..3 — the strategy's swing stop governs (initial swing SL with
+        the engine's monotonic EMA9 re-anchor, same conservative checks as
+        `_simulate_forward`: open <= SL fills at the open, stop first every
+        candle). On the day-3 close: price >= entry + gate_r * R -> keep the
+        full position, else sell everything at that close (GATE_EXIT).
+      * From day 4 — ratchet floors that only step up (never down), taken as
+        max(swing stop, floor): BE from d4, +1R from d8, +2R from d14,
+        +3R from d22. R = entry - initial SL per share (engine's risk floor
+        mirrored).
+      * No partials, no hold cap by default (max_hold_days=0): the trade
+        rides until a stop tier or the data end (OPEN) takes it. Pass
+        max_hold_days=15 to re-apply the v6 cap on top of the rule.
+    """
+    opens = df["Open"].to_numpy(dtype=float)
+    highs = df["High"].to_numpy(dtype=float)
+    lows = df["Low"].to_numpy(dtype=float)
+    closes = df["Close"].to_numpy(dtype=float)
+    dates = df.index
+    n = len(df)
+
+    risk = max(entry_price - float(sl_init), entry_price * 0.005)
+    active_sl = float(sl_init)
+    ema_break = False
+    gate = "not_reached"
+    max_floor_tier = 0.0
+
+    last_k = min(n - 1, entry_idx + max_hold_days) if max_hold_days > 0 else n - 1
+    exit_idx: Optional[int] = None
+    exit_price = 0.0
+    outcome = ""
+
+    for k in range(entry_idx + 1, last_k + 1):
+        o, h, l, c = opens[k], highs[k], lows[k], closes[k]
+        day = k - entry_idx
+
+        # Ratchet floors arm AT THE START of their day (BE from d4 governs
+        # d4's own stop check); only ever step up.
+        tier = 0.0
+        for start_day, t in floors:
+            if day >= start_day:
+                tier = t
+        if day >= floors[0][0]:
+            floor_price = entry_price + tier * risk
+            if floor_price > active_sl:
+                active_sl = floor_price
+            max_floor_tier = max(max_floor_tier, tier)
+
+        # Stop checked FIRST (conservative same-candle tie-break)
+        if o <= active_sl:
+            exit_idx, exit_price = k, o
+            break
+        if l <= active_sl:
+            exit_idx, exit_price = k, float(active_sl)
+            break
+
+        # Engine swing re-anchor: close below EMA9 -> SL just under that candle
+        if c < ema9[k]:
+            active_sl = max(active_sl, _floor_tick(l * (1.0 - sl_buffer_pct / 100.0)))
+            ema_break = True
+
+        # Day-3 gate at the close (only if still holding after the stop check)
+        if day == 3:
+            if c >= entry_price + gate_r * risk:
+                gate = "pass"
+            else:
+                exit_idx, exit_price, outcome, gate = k, float(c), "GATE_EXIT", "fail"
+                break
+
+    if exit_idx is None:
+        exit_idx = last_k
+        exit_price = float(closes[last_k])
+        outcome = "TIME_EXIT" if last_k < n - 1 else "OPEN"
+        if gate == "not_reached" and (last_k - entry_idx) >= 3:
+            gate = "pass"  # data ended after a passing gate day
+
+    if outcome == "":
+        outcome = "SL_HIT" if not ema_break else "EMA_BREAK_EXIT"
+
+    ret_pct = round((exit_price - entry_price) / entry_price * 100.0, 2)
+    r_mult = round((exit_price - entry_price) / risk, 2)
+    return {
+        "gr_ret_pct": ret_pct,
+        "gr_r": r_mult,
+        "gr_exit_date": pd.Timestamp(dates[exit_idx]).strftime("%Y-%m-%d"),
+        "gr_exit_price": round(exit_price, 2),
+        "gr_outcome": outcome,
+        "gr_gate": gate,
+        "gr_hold_days": int(exit_idx - entry_idx),
+        "gr_max_floor_tier": max_floor_tier,
+        "gr_ema_break": ema_break,
+    }
+
+
 def enrich_trade(
     trade: Dict[str, Any],
     df: pd.DataFrame,
@@ -363,6 +471,21 @@ def enrich_trade(
     row["ov_ret_pct"] = None if ov is None else ov["ov_ret_pct"]
     row["ov_books"] = None if ov is None else ov["ov_books"]
     row["ov_final_day"] = None if ov is None else ov["ov_final_day"]
+
+    # Day-3 gate + ratchet trail: as specified (no cap) and with the v6 cap
+    gr = walk_gate_ratchet(
+        df=df, ema9=ema9, entry_idx=entry_idx,
+        entry_price=float(trade["entry_price"]), sl_init=float(trade["sl_price"]),
+        sl_buffer_pct=sl_buffer_pct, max_hold_days=0,
+    )
+    row.update(gr)
+    gc = walk_gate_ratchet(
+        df=df, ema9=ema9, entry_idx=entry_idx,
+        entry_price=float(trade["entry_price"]), sl_init=float(trade["sl_price"]),
+        sl_buffer_pct=sl_buffer_pct, max_hold_days=max_hold_days,
+    )
+    for key, val in gc.items():
+        row[key.replace("gr_", "gc_", 1)] = val
     return row
 
 
@@ -478,6 +601,79 @@ def aggregate_time_kpis(rows: List[Dict[str, Any]], cost_pct: float = 0.25) -> D
         "time_walk_outcomes": {
             o: sum(1 for r in closed if r.get("tl_outcome") == o)
             for o in sorted({r.get("tl_outcome", "?") for r in closed})
+        },
+    }
+
+
+def aggregate_gate_kpis(rows: List[Dict[str, Any]], cost_pct: float = 0.25) -> Dict[str, Any]:
+    """KPIs for the day-3 gate + ratchet trail vs the actual (v6) exit.
+
+    Two rule variants per trade: `gr_*` (as specified — no hold cap) and
+    `gc_*` (same rule with the v6 15-session cap re-applied). MaxDD is the
+    max peak-to-trough of the cumulative-R curve in entry-date order;
+    top10 is the average R of the ten best trades. Percent stats are net
+    of the flat round-trip cost; R stats are gross (cost is per-trade %).
+    """
+    closed = [r for r in rows if r.get("outcome") != "OPEN"]
+
+    def _pf(rets: List[float]) -> Optional[float]:
+        gains = sum(x for x in rets if x > 0)
+        losses = -sum(x for x in rets if x < 0)
+        return round(gains / losses, 2) if losses > 0 else None
+
+    def _maxdd(rs: List[Dict[str, Any]], key: str) -> float:
+        cum = peak = dd = 0.0
+        for r in sorted(rs, key=lambda x: str(x.get("entry_date", ""))):
+            cum += float(r.get(key, 0.0))
+            peak = max(peak, cum)
+            dd = min(dd, cum - peak)
+        return round(dd, 1)
+
+    def _stats(rs: List[Dict[str, Any]], pct_key: str, r_key: str) -> Dict[str, Any]:
+        if not rs:
+            return {}
+        rets = [float(r.get(pct_key, 0.0)) for r in rs]
+        net = [x - cost_pct for x in rets]
+        rr = sorted((float(r.get(r_key, 0.0)) for r in rs), reverse=True)
+        return {
+            "n": len(rs),
+            "win_rate_pct": round(100.0 * sum(x > 0 for x in rets) / len(rets), 1),
+            "avg_r": round(sum(rr) / len(rr), 2),
+            "pf_net": _pf(net),
+            "avg_net_pct": round(sum(net) / len(net), 2),
+            "sum_net_pct": round(sum(net), 1),
+            "maxdd_r": _maxdd(rs, r_key),
+            "top10_avg_r": round(sum(rr[:10]) / min(10, len(rr)), 1),
+            "max_r": round(rr[0], 1),
+        }
+
+    def _rule_subset(prefix: str) -> List[Dict[str, Any]]:
+        return [
+            r for r in closed
+            if r.get(f"{prefix}_ret_pct") is not None and r.get(f"{prefix}_outcome") != "OPEN"
+        ]
+
+    gate_split = {
+        g: sum(1 for r in closed if r.get("gr_gate") == g)
+        for g in ("pass", "fail", "not_reached")
+    }
+    gate_fail_ret = [
+        float(r["gr_ret_pct"]) for r in closed if r.get("gr_gate") == "fail"
+    ]
+    return {
+        "actual_v6": _stats(closed, "return_pct", "r_multiple"),
+        "rule_no_cap": _stats(_rule_subset("gr"), "gr_ret_pct", "gr_r"),
+        "rule_v6_cap": _stats(_rule_subset("gc"), "gc_ret_pct", "gc_r"),
+        "gate_split": gate_split,
+        "gate_fail_exit": {
+            "n": len(gate_fail_ret),
+            "avg_pct": round(sum(gate_fail_ret) / len(gate_fail_ret), 2) if gate_fail_ret else 0.0,
+            "win_rate_pct": round(100.0 * sum(x > 0 for x in gate_fail_ret) / len(gate_fail_ret), 1)
+            if gate_fail_ret else 0.0,
+        },
+        "rule_outcomes": {
+            o: sum(1 for r in _rule_subset("gr") if r.get("gr_outcome") == o)
+            for o in sorted({r.get("gr_outcome") for r in _rule_subset("gr")})
         },
     }
 
