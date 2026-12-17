@@ -1,8 +1,8 @@
 # Stage-3B Trade Horizon & TP-Ladder Analysis
 
-- Generated: **2026-12-17 12:14 IST**
+- Generated: **2026-12-17 12:33 IST**
 - Window: signals 2021-12-17 → 2026-12-16 (data 2021-08-19 → 2026-12-18)
-- Universe: 2445 requested / 2444 fetched
+- Universe: 2445 requested / 2445 fetched
 - Horizons: [3, 5, 15, 30, 50] sessions after entry (close vs entry price)
 - TP ladder: TP1 +4.5% book45→BE, TP2 +10.0% book30→trail TP1, TP3 +18.0% ride25 (cost 0.25% round trip)
 - Time ladder: TP1 = close of session 3, TP2 = close of session 5, TP3 = close of session 15 (book 45/30/25)
@@ -70,75 +70,75 @@
 | chand=2R floors=none cap=15 | 279 | 65.2 | +1.21 | 5.72 | +7.37 | -24.1 | 49.1 | 63.3 |
 | chand=2R floors=none cap=none | 279 | 64.9 | +1.22 | 5.63 | +7.26 | -22.8 | 43.7 | 57.1 |
 
-_capture% = Σexit / ΣMFE (share of favorable excursion booked); kept10% = trades with MFE ≥10% that finished ≥+10%. All 32 combos in the JSON._
+_capture% = Σexit / ΣMFE (share of favorable excursion booked); kept10% = trades with MFE ≥10% that finished ≥+10%. All 36 combos in the JSON._
 
 ## B: loose pre-validation (wait<=10, any DOW/price, no risk band, EMA9-only touches)
 
-- **n = 3379** (expected 3375 → **OK**)
-- Win rate **29.4%** | PF gross **1.21** / net **1.12** | avg **+0.63%** (+0.14R) | avg hold 7.0d
+- **n = 3382** (expected 3375 → **OK**)
+- Win rate **29.3%** | PF gross **1.21** / net **1.12** | avg **+0.63%** (+0.14R) | avg hold 7.0d
 
 ### Fixed-horizon returns (close at entry+T vs entry)
 
 | T | n | cens | avg % | med % | win% | ≥4.5% | ≥10% | ≥18% | PF g/n | avg R | beat actual% |
 |---|---|------|-------|-------|------|-------|------|------|--------|-------|--------------|
-| 3 | 3375 | 4 | +0.57 | -0.16 | 47.9 | 20.8 | 7.4 | 1.3 | 1.28 / 1.15 | 0.12 | 63.3 |
-| 5 | 3368 | 11 | +0.75 | -0.38 | 47.4 | 24.6 | 10.8 | 3.6 | 1.3 / 1.19 | 0.13 | 59.6 |
-| 15 | 3337 | 42 | +2.14 | +0.10 | 50.6 | 35.5 | 22.7 | 10.6 | 1.57 / 1.49 | 0.45 | 45.3 |
-| 30 | 3264 | 115 | +2.79 | +0.30 | 50.8 | 39.1 | 27.5 | 16.1 | 1.54 / 1.48 | 0.56 | 49.2 |
-| 50 | 3221 | 158 | +5.76 | +1.56 | 53.6 | 43.9 | 34.5 | 23.1 | 2.04 / 1.98 | 1.29 | 52.5 |
+| 3 | 3377 | 5 | +0.56 | -0.17 | 47.9 | 20.8 | 7.4 | 1.3 | 1.28 / 1.15 | 0.12 | 63.4 |
+| 5 | 3370 | 12 | +0.75 | -0.37 | 47.4 | 24.7 | 10.8 | 3.6 | 1.3 / 1.19 | 0.13 | 59.6 |
+| 15 | 3339 | 43 | +2.14 | +0.10 | 50.6 | 35.5 | 22.7 | 10.6 | 1.57 / 1.49 | 0.45 | 45.4 |
+| 30 | 3266 | 116 | +2.79 | +0.30 | 50.8 | 39.1 | 27.4 | 16.1 | 1.54 / 1.48 | 0.56 | 49.2 |
+| 50 | 3223 | 159 | +5.76 | +1.56 | 53.6 | 43.9 | 34.5 | 23.1 | 2.04 / 1.97 | 1.29 | 52.5 |
 
 ### TP-ladder overlay vs actual no-TP exit
 
-- TP touch rates: **TP1 51.6%** · **TP2 25.2%** · **TP3 11.6%**
-- Actual (no TP): {"n": 3368, "win_rate_pct": 29.3, "avg_pct": 0.63, "median_pct": -2.44, "pf_gross": 1.21, "pf_net": 1.12, "sum_pct": 2106.4}
-- With TP ladder: {"n": 3368, "win_rate_pct": 50.5, "avg_pct": 0.38, "median_pct": 0.43, "pf_gross": 1.18, "pf_net": 1.06, "sum_pct": 1288.4}
-- Ladder outcomes: {"OPEN": 10, "PARTIAL_EXIT": 1419, "SL_HIT": 1623, "TIME_EXIT": 327}
+- TP touch rates: **TP1 51.6%** · **TP2 25.3%** · **TP3 11.6%**
+- Actual (no TP): {"n": 3370, "win_rate_pct": 29.3, "avg_pct": 0.62, "median_pct": -2.44, "pf_gross": 1.21, "pf_net": 1.12, "sum_pct": 2092.7}
+- With TP ladder: {"n": 3370, "win_rate_pct": 50.5, "avg_pct": 0.38, "median_pct": 0.42, "pf_gross": 1.18, "pf_net": 1.06, "sum_pct": 1281.4}
+- Ladder outcomes: {"OPEN": 11, "PARTIAL_EXIT": 1420, "SL_HIT": 1624, "TIME_EXIT": 327}
 
 ### Time-ladder overlay (TP1 = d3, TP2 = d5, TP3 = d15; book 45/30/25)
 
 | variant | n | win% | avg % | med % | PF gross/net | Σ % |
 |---|---|------|-------|-------|--------------|-----|
-| actual (engine, no TP) | 3368 | 29.3 | +0.63 | -2.44 | 1.21 / 1.12 | +2106.4 |
-| price ladder (+4.5/10/18%) | 3368 | 50.5 | +0.38 | +0.43 | 1.18 / 1.06 | +1288.4 |
-| time books on actual path | 3368 | 39.7 | +0.41 | -1.47 | 1.18 / 1.07 | +1378.4 |
-| time-ladder walk (SL→BE→trail) | 3368 | 41.5 | +0.45 | -0.98 | 1.22 / 1.09 | +1518.6 |
+| actual (engine, no TP) | 3370 | 29.3 | +0.62 | -2.44 | 1.21 / 1.12 | +2092.7 |
+| price ladder (+4.5/10/18%) | 3370 | 50.5 | +0.38 | +0.42 | 1.18 / 1.06 | +1281.4 |
+| time books on actual path | 3370 | 39.6 | +0.41 | -1.47 | 1.18 / 1.06 | +1365.5 |
+| time-ladder walk (SL→BE→trail) | 3370 | 41.5 | +0.45 | -0.99 | 1.21 / 1.09 | +1507.4 |
 
-- Book execution: walk survived to d3 **65.6%** · d5 **27.6%** · d15 **10.7%** · overlay avg books/trade **1.16**/3
-- Time-walk outcomes: {"PARTIAL_EXIT": 1847, "SL_HIT": 1159, "TIME_EXIT": 362}
+- Book execution: walk survived to d3 **65.6%** · d5 **27.5%** · d15 **10.7%** · overlay avg books/trade **1.16**/3
+- Time-walk outcomes: {"PARTIAL_EXIT": 1848, "SL_HIT": 1160, "TIME_EXIT": 362}
 
 ### Day-3 gate + ratchet trail (full quantity, no partials)
 
 | variant | n | WR% | avg R | PF net | avg net% | MaxDD R | top10 avg R | max R |
 |---|---|------|-------|--------|----------|---------|-------------|-------|
-| actual (v6 engine) | 3368 | 29.3 | +0.14 | 1.12 | +0.38 | -383.0 | 17.8 | 30.7 |
-| gate+ratchet (as specified, no cap) | 3367 | 39.4 | +0.11 | 1.1 | +0.23 | -212.3 | 22.6 | 40.0 |
-| gate+ratchet + v6 15d cap | 3368 | 39.4 | +0.11 | 1.11 | +0.24 | -189.5 | 17.4 | 30.7 |
+| actual (v6 engine) | 3370 | 29.3 | +0.14 | 1.12 | +0.37 | -383.0 | 17.8 | 30.7 |
+| gate+ratchet (as specified, no cap) | 3369 | 39.4 | +0.11 | 1.1 | +0.23 | -212.2 | 22.6 | 40.0 |
+| gate+ratchet + v6 15d cap | 3370 | 39.4 | +0.11 | 1.11 | +0.24 | -189.5 | 17.4 | 30.7 |
 
-- Gate split: **pass 541** · fail 1668 · pre-gate stop 1159
-- Gate-fail sells at d3 close: n=1668 avg +0.47% WR 53.7%
-- Rule (no cap) outcomes: {"EMA_BREAK_EXIT": 858, "GATE_EXIT": 1668, "SL_HIT": 841}
+- Gate split: **pass 541** · fail 1669 · pre-gate stop 1160
+- Gate-fail sells at d3 close: n=1669 avg +0.47% WR 53.7%
+- Rule (no cap) outcomes: {"EMA_BREAK_EXIT": 858, "GATE_EXIT": 1669, "SL_HIT": 842}
 
 ## C: mid (gap5-8 Mon/Wed, ₹100-2k, wait<=4, NO deep-touch, NO risk cap)
 
-- **n = 383** (expected 337 → **DELTA +46 vs PDF 337**)
-- Win rate **56.4%** | PF gross **4.16** / net **3.89** | avg **+6.60%** (+1.15R) | avg hold 10.0d
+- **n = 384** (expected 337 → **DELTA +47 vs PDF 337**)
+- Win rate **56.2%** | PF gross **4.16** / net **3.89** | avg **+6.58%** (+1.15R) | avg hold 10.0d
 
 ### Fixed-horizon returns (close at entry+T vs entry)
 
 | T | n | cens | avg % | med % | win% | ≥4.5% | ≥10% | ≥18% | PF g/n | avg R | beat actual% |
 |---|---|------|-------|-------|------|-------|------|------|--------|-------|--------------|
-| 3 | 382 | 1 | +3.07 | +3.25 | 67.0 | 41.6 | 13.1 | 1.6 | 3.34 / 3.02 | 0.54 | 47.1 |
-| 5 | 382 | 1 | +4.18 | +4.45 | 69.1 | 49.7 | 20.2 | 5.5 | 3.66 / 3.38 | 0.7 | 48.7 |
-| 15 | 382 | 1 | +8.15 | +6.89 | 70.4 | 55.8 | 40.6 | 21.7 | 4.99 / 4.73 | 1.46 | 39.3 |
-| 30 | 376 | 7 | +7.59 | +6.01 | 65.4 | 54.3 | 41.8 | 24.7 | 3.35 / 3.22 | 1.38 | 47.6 |
-| 50 | 372 | 11 | +12.00 | +9.67 | 69.6 | 59.9 | 49.2 | 33.3 | 4.9 / 4.72 | 2.15 | 55.4 |
+| 3 | 382 | 2 | +3.07 | +3.25 | 67.0 | 41.6 | 13.1 | 1.6 | 3.34 / 3.02 | 0.54 | 47.1 |
+| 5 | 382 | 2 | +4.18 | +4.45 | 69.1 | 49.7 | 20.2 | 5.5 | 3.66 / 3.38 | 0.7 | 48.7 |
+| 15 | 382 | 2 | +8.15 | +6.89 | 70.4 | 55.8 | 40.6 | 21.7 | 4.99 / 4.73 | 1.46 | 39.3 |
+| 30 | 376 | 8 | +7.59 | +6.01 | 65.4 | 54.3 | 41.8 | 24.7 | 3.35 / 3.22 | 1.38 | 47.6 |
+| 50 | 372 | 12 | +12.00 | +9.67 | 69.6 | 59.9 | 49.2 | 33.3 | 4.9 / 4.72 | 2.15 | 55.4 |
 
 ### TP-ladder overlay vs actual no-TP exit
 
-- TP touch rates: **TP1 72.1%** · **TP2 48.6%** · **TP3 25.1%**
+- TP touch rates: **TP1 71.9%** · **TP2 48.4%** · **TP3 25.0%**
 - Actual (no TP): {"n": 382, "win_rate_pct": 56.3, "avg_pct": 6.56, "median_pct": 1.89, "pf_gross": 4.14, "pf_net": 3.87, "sum_pct": 2505.0}
 - With TP ladder: {"n": 382, "win_rate_pct": 71.7, "avg_pct": 3.33, "median_pct": 3.0, "pf_gross": 3.41, "pf_net": 3.12, "sum_pct": 1272.2}
-- Ladder outcomes: {"OPEN": 1, "PARTIAL_EXIT": 173, "SL_HIT": 107, "TIME_EXIT": 102}
+- Ladder outcomes: {"OPEN": 2, "PARTIAL_EXIT": 173, "SL_HIT": 107, "TIME_EXIT": 102}
 
 ### Time-ladder overlay (TP1 = d3, TP2 = d5, TP3 = d15; book 45/30/25)
 
@@ -166,25 +166,25 @@ _capture% = Σexit / ΣMFE (share of favorable excursion booked); kept10% = trad
 
 ## D: A minus deep-touch (EMA9-only touches allowed; risk 3-25% kept)
 
-- **n = 382** (expected — → **OK**)
-- Win rate **56.5%** | PF gross **4.31** / net **4.02** | avg **+6.68%** (+1.16R) | avg hold 10.0d
+- **n = 383** (expected — → **OK**)
+- Win rate **56.4%** | PF gross **4.31** / net **4.02** | avg **+6.67%** (+1.15R) | avg hold 10.0d
 
 ### Fixed-horizon returns (close at entry+T vs entry)
 
 | T | n | cens | avg % | med % | win% | ≥4.5% | ≥10% | ≥18% | PF g/n | avg R | beat actual% |
 |---|---|------|-------|-------|------|-------|------|------|--------|-------|--------------|
-| 3 | 381 | 1 | +3.15 | +3.33 | 67.2 | 41.7 | 13.1 | 1.6 | 3.52 / 3.18 | 0.54 | 47.0 |
-| 5 | 381 | 1 | +4.27 | +4.47 | 69.3 | 49.9 | 20.2 | 5.5 | 3.86 / 3.56 | 0.7 | 48.8 |
-| 15 | 381 | 1 | +8.27 | +6.90 | 70.6 | 55.9 | 40.7 | 21.8 | 5.25 / 4.96 | 1.46 | 39.4 |
-| 30 | 375 | 7 | +7.72 | +6.06 | 65.6 | 54.4 | 41.9 | 24.8 | 3.47 / 3.32 | 1.39 | 47.7 |
-| 50 | 371 | 11 | +12.09 | +9.73 | 69.8 | 60.1 | 49.3 | 33.4 | 4.98 / 4.81 | 2.16 | 55.3 |
+| 3 | 381 | 2 | +3.15 | +3.33 | 67.2 | 41.7 | 13.1 | 1.6 | 3.52 / 3.18 | 0.54 | 47.0 |
+| 5 | 381 | 2 | +4.27 | +4.47 | 69.3 | 49.9 | 20.2 | 5.5 | 3.86 / 3.56 | 0.7 | 48.8 |
+| 15 | 381 | 2 | +8.27 | +6.90 | 70.6 | 55.9 | 40.7 | 21.8 | 5.25 / 4.96 | 1.46 | 39.4 |
+| 30 | 375 | 8 | +7.72 | +6.06 | 65.6 | 54.4 | 41.9 | 24.8 | 3.47 / 3.32 | 1.39 | 47.7 |
+| 50 | 371 | 12 | +12.09 | +9.73 | 69.8 | 60.1 | 49.3 | 33.4 | 4.98 / 4.81 | 2.16 | 55.3 |
 
 ### TP-ladder overlay vs actual no-TP exit
 
-- TP touch rates: **TP1 72.3%** · **TP2 48.7%** · **TP3 25.1%**
+- TP touch rates: **TP1 72.1%** · **TP2 48.6%** · **TP3 25.1%**
 - Actual (no TP): {"n": 381, "win_rate_pct": 56.4, "avg_pct": 6.65, "median_pct": 1.93, "pf_gross": 4.28, "pf_net": 4.0, "sum_pct": 2531.9}
 - With TP ladder: {"n": 381, "win_rate_pct": 71.9, "avg_pct": 3.41, "median_pct": 3.04, "pf_gross": 3.6, "pf_net": 3.28, "sum_pct": 1299.2}
-- Ladder outcomes: {"OPEN": 1, "PARTIAL_EXIT": 173, "SL_HIT": 106, "TIME_EXIT": 102}
+- Ladder outcomes: {"OPEN": 2, "PARTIAL_EXIT": 173, "SL_HIT": 106, "TIME_EXIT": 102}
 
 ### Time-ladder overlay (TP1 = d3, TP2 = d5, TP3 = d15; book 45/30/25)
 
@@ -256,4 +256,4 @@ _capture% = Σexit / ΣMFE (share of favorable excursion booked); kept10% = trad
 - Gate-fail sells at d3 close: n=136 avg +2.18% WR 73.5%
 - Rule (no cap) outcomes: {"EMA_BREAK_EXIT": 88, "GATE_EXIT": 136, "SL_HIT": 56}
 
-_Elapsed 221.6s · engine: zero-look-ahead Stage-3B walk-forward_
+_Elapsed 180.7s · engine: zero-look-ahead Stage-3B walk-forward_
