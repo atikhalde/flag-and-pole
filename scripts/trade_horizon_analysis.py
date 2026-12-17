@@ -47,6 +47,7 @@ from src.gap_backtester import (
 )
 from src.horizon_analysis import (
     HORIZONS,
+    aggregate_gate_kpis,
     aggregate_horizons,
     aggregate_ladder_kpis,
     aggregate_time_kpis,
@@ -218,6 +219,7 @@ def run_analysis(
         horizons = aggregate_horizons(rows, HORIZONS)
         ladder = aggregate_ladder_kpis(rows, cost_pct)
         time_k = aggregate_time_kpis(rows, cost_pct)
+        gate_k = aggregate_gate_kpis(rows, cost_pct)
         exp = EXPECTED_N.get(name)
         results[name] = {
             "label": CONFIG_LABELS[name],
@@ -232,6 +234,7 @@ def run_analysis(
             "horizons": horizons,
             "ladder": ladder,
             "time_ladder": time_k,
+            "gate_ratchet": gate_k,
             "trades": rows,
             "scan_seconds": round(time.time() - t_scan, 1),
         }
@@ -308,6 +311,39 @@ def _fmt_time_table(res: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _fmt_gate_table(res: Dict[str, Any]) -> str:
+    g = res.get("gate_ratchet", {})
+    lines = [
+        "| variant | n | WR% | avg R | PF net | avg net% | MaxDD R | top10 avg R | max R |",
+        "|---|---|------|-------|--------|----------|---------|-------------|-------|",
+    ]
+    for key, label in (
+        ("actual_v6", "actual (v6 engine)"),
+        ("rule_no_cap", "gate+ratchet (as specified, no cap)"),
+        ("rule_v6_cap", "gate+ratchet + v6 15d cap"),
+    ):
+        s = g.get(key, {})
+        if not s or not s.get("n"):
+            lines.append(f"| {label} | 0 | - | - | - | - | - | - | - |")
+            continue
+        lines.append(
+            f"| {label} | {s['n']} | {s['win_rate_pct']:.1f} | {s['avg_r']:+.2f} | "
+            f"{s.get('pf_net', '-')} | {s['avg_net_pct']:+.2f} | {s['maxdd_r']} | "
+            f"{s['top10_avg_r']} | {s['max_r']} |"
+        )
+    gs = g.get("gate_split", {})
+    gf = g.get("gate_fail_exit", {})
+    lines += [
+        "",
+        f"- Gate split: **pass {gs.get('pass', 0)}** · fail {gs.get('fail', 0)} · "
+        f"pre-gate stop {gs.get('not_reached', 0)}",
+        f"- Gate-fail sells at d3 close: n={gf.get('n', 0)} avg {gf.get('avg_pct', 0):+.2f}% "
+        f"WR {gf.get('win_rate_pct', 0)}%",
+        f"- Rule (no cap) outcomes: {json.dumps(g.get('rule_outcomes', {}))}",
+    ]
+    return "\n".join(lines)
+
+
 def render_markdown(result: Dict[str, Any]) -> str:
     meta = result["meta"]
     out = [
@@ -323,6 +359,9 @@ def render_markdown(result: Dict[str, Any]) -> str:
         f"(cost {meta['cost_pct']}% round trip)",
         f"- Time ladder: TP1 = close of session 3, TP2 = close of session 5, "
         f"TP3 = close of session 15 (book 45/30/25)",
+        f"- Gate rule: full quantity, day-3 close ≥ entry+1R keeps the position "
+        f"(else sell at that close); ratchet floors BE d4 → +1R d8 → +2R d14 → "
+        f"+3R d22 (max with swing stop, never down); no partials",
         "",
     ]
     for name, res in result["configs"].items():
@@ -351,6 +390,10 @@ def render_markdown(result: Dict[str, Any]) -> str:
             "### Time-ladder overlay (TP1 = d3, TP2 = d5, TP3 = d15; book 45/30/25)",
             "",
             _fmt_time_table(res),
+            "",
+            "### Day-3 gate + ratchet trail (full quantity, no partials)",
+            "",
+            _fmt_gate_table(res),
             "",
         ]
     out.append(f"_Elapsed {meta['elapsed_s']}s · engine: zero-look-ahead Stage-3B walk-forward_")
