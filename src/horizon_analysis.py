@@ -315,26 +315,36 @@ def walk_gate_ratchet(
     entry_price: float,
     sl_init: float,
     sl_buffer_pct: float = 0.02,
-    gate_r: float = 1.0,
+    gate_r: Optional[float] = 1.0,
     floors: Tuple[Tuple[int, float], ...] = ((4, 0.0), (8, 1.0), (14, 2.0), (22, 3.0)),
     max_hold_days: int = 0,
+    chand_k: float = 0.0,
 ) -> Dict[str, Any]:
-    """Day-3 gate + ratchet-floor trail, full quantity (no partials).
+    """Configurable stop-stack walk: swing stop + optional chandelier +
+    optional ratchet floors + optional day-3 gate + optional hold cap.
 
-    The recommended exit stack, as specified:
+    Components (every stop component is monotonic — the stack only ever
+    takes the max, so nothing ever steps down):
 
-      * Days 1..3 — the strategy's swing stop governs (initial swing SL with
-        the engine's monotonic EMA9 re-anchor, same conservative checks as
-        `_simulate_forward`: open <= SL fills at the open, stop first every
-        candle). On the day-3 close: price >= entry + gate_r * R -> keep the
-        full position, else sell everything at that close (GATE_EXIT).
-      * From day 4 — ratchet floors that only step up (never down), taken as
-        max(swing stop, floor): BE from d4, +1R from d8, +2R from d14,
-        +3R from d22. R = entry - initial SL per share (engine's risk floor
-        mirrored).
-      * No partials, no hold cap by default (max_hold_days=0): the trade
-        rides until a stop tier or the data end (OPEN) takes it. Pass
-        max_hold_days=15 to re-apply the v6 cap on top of the rule.
+      * swing stop (always): initial swing SL with the engine's monotonic
+        EMA9 re-anchor, stop-first candle checks (open <= SL fills at the
+        open — conservative tie-break), identical to `_simulate_forward`.
+      * chandelier (chand_k > 0): at the start of each session the stop is
+        raised to (running max high through the PREVIOUS session) -
+        chand_k * R. R = entry - initial SL (engine risk floor mirrored).
+        This is the MFE-capture component: it ratchets the stop with the
+        trade's own peak instead of waiting for an EMA9 pullback.
+      * floors (non-empty): calendar ratchets arming at the start of their
+        day — e.g. ((4,0),(8,1),(14,2),(22,3)) = BE d4, +1R d8, +2R d14,
+        +3R d22 (tier 0 = BE = entry + 0*R).
+      * gate (gate_r not None): on the day-3 close, price >= entry +
+        gate_r * R keeps the position, else sell everything at that close.
+      * cap (max_hold_days > 0): forced exit at the close of session N;
+        0 = ride until a stop tier or the data end (OPEN).
+
+    MFE (max_gain_pct) is tracked engine-style: the running max high
+    includes the current session's high before the stop check, counting
+    only post-fill bars.
     """
     opens = df["Open"].to_numpy(dtype=float)
     highs = df["High"].to_numpy(dtype=float)
@@ -345,8 +355,9 @@ def walk_gate_ratchet(
 
     risk = max(entry_price - float(sl_init), entry_price * 0.005)
     active_sl = float(sl_init)
+    max_high = entry_price            # MFE base: entry fill, post-fill bars only
     ema_break = False
-    gate = "not_reached"
+    gate = "not_reached" if gate_r is not None else "skipped"
     max_floor_tier = 0.0
 
     last_k = min(n - 1, entry_idx + max_hold_days) if max_hold_days > 0 else n - 1
@@ -358,17 +369,26 @@ def walk_gate_ratchet(
         o, h, l, c = opens[k], highs[k], lows[k], closes[k]
         day = k - entry_idx
 
+        # Chandelier arms at the start of the session from the PRIOR bars'
+        # peak (today's high cannot protect today's own stop check).
+        if chand_k > 0.0:
+            active_sl = max(active_sl, max_high - chand_k * risk)
+
         # Ratchet floors arm AT THE START of their day (BE from d4 governs
         # d4's own stop check); only ever step up.
         tier = 0.0
         for start_day, t in floors:
             if day >= start_day:
                 tier = t
-        if day >= floors[0][0]:
+        if floors and day >= floors[0][0]:
             floor_price = entry_price + tier * risk
             if floor_price > active_sl:
                 active_sl = floor_price
             max_floor_tier = max(max_floor_tier, tier)
+
+        # MFE includes the current session's high (engine order), post-fill
+        if h > max_high:
+            max_high = h
 
         # Stop checked FIRST (conservative same-candle tie-break)
         if o <= active_sl:
@@ -384,7 +404,7 @@ def walk_gate_ratchet(
             ema_break = True
 
         # Day-3 gate at the close (only if still holding after the stop check)
-        if day == 3:
+        if gate_r is not None and day == 3:
             if c >= entry_price + gate_r * risk:
                 gate = "pass"
             else:
@@ -395,7 +415,7 @@ def walk_gate_ratchet(
         exit_idx = last_k
         exit_price = float(closes[last_k])
         outcome = "TIME_EXIT" if last_k < n - 1 else "OPEN"
-        if gate == "not_reached" and (last_k - entry_idx) >= 3:
+        if gate_r is not None and gate == "not_reached" and (last_k - entry_idx) >= 3:
             gate = "pass"  # data ended after a passing gate day
 
     if outcome == "":
@@ -403,9 +423,11 @@ def walk_gate_ratchet(
 
     ret_pct = round((exit_price - entry_price) / entry_price * 100.0, 2)
     r_mult = round((exit_price - entry_price) / risk, 2)
+    mfe_pct = round((max_high - entry_price) / entry_price * 100.0, 2)
     return {
         "gr_ret_pct": ret_pct,
         "gr_r": r_mult,
+        "gr_mfe_pct": mfe_pct,
         "gr_exit_date": pd.Timestamp(dates[exit_idx]).strftime("%Y-%m-%d"),
         "gr_exit_price": round(exit_price, 2),
         "gr_outcome": outcome,
@@ -676,6 +698,93 @@ def aggregate_gate_kpis(rows: List[Dict[str, Any]], cost_pct: float = 0.25) -> D
             for o in sorted({r.get("gr_outcome") for r in _rule_subset("gr")})
         },
     }
+
+
+def aggregate_mfe_grid(
+    rows: List[Dict[str, Any]],
+    cost_pct: float = 0.25,
+    combos: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Rank stop-stack combos by how much of each trade's MFE they book.
+
+    Each row carries `gq` — a list aligned with `combos` where entry i is
+    [ret_pct, r_mult, mfe_pct] for that combo (None when the variant was
+    still OPEN at the data end). `capture_pct` = sum(ret)/sum(mfe) over the
+    combo's closed trades: 100% would mean every favorable tick seen was
+    booked. `kept10` = share of trades whose MFE >= 10% that also finished
+    >= +10% (mirrors the engine report's ">=+10% kept" line).
+    """
+    combos = combos or []
+    closed = [r for r in rows if r.get("outcome") != "OPEN"]
+
+    def _pf(net: List[float]) -> Optional[float]:
+        gains = sum(x for x in net if x > 0)
+        losses = -sum(x for x in net if x < 0)
+        return round(gains / losses, 2) if losses > 0 else None
+
+    def _maxdd(rs: List[Tuple[float, float]]) -> float:
+        cum = peak = dd = 0.0
+        for ret, r in sorted(rs, key=lambda x: x[1]):  # stable by R? use input order instead
+            cum += r
+            peak = max(peak, cum)
+            dd = min(dd, cum - peak)
+        return round(dd, 1)
+
+    def _stats(pairs: List[Tuple[float, float, float]]) -> Dict[str, Any]:
+        """pairs = (ret_gross, r_mult, mfe_gross) per closed trade."""
+        if not pairs:
+            return {}
+        rets = [p[0] for p in pairs]
+        rr = sorted((p[1] for p in pairs), reverse=True)
+        net = [x - cost_pct for x in rets]
+        mfes = [p[2] for p in pairs]
+        mfe10 = [(p[0], p[2]) for p in pairs if p[2] >= 10.0]
+        cum = peak = dd = 0.0
+        for p in pairs:
+            cum += p[1]
+            peak = max(peak, cum)
+            dd = min(dd, cum - peak)
+        return {
+            "n": len(pairs),
+            "win_rate_pct": round(100.0 * sum(x > 0 for x in rets) / len(rets), 1),
+            "avg_r": round(sum(rr) / len(rr), 2),
+            "pf_net": _pf(net),
+            "avg_net_pct": round(sum(net) / len(net), 2),
+            "sum_net_pct": round(sum(net), 1),
+            "maxdd_r": round(dd, 1),
+            "top10_avg_r": round(sum(rr[:10]) / min(10, len(rr)), 1),
+            "max_r": round(rr[0], 1),
+            "capture_pct": round(100.0 * sum(rets) / sum(mfes), 1) if sum(mfes) > 0 else None,
+            "kept10_pct": round(100.0 * sum(1 for r, m in mfe10 if r >= 10.0) / len(mfe10), 1)
+            if mfe10 else None,
+        }
+
+    # Baseline: the actual engine's own exits and MFE
+    actual_pairs = [
+        (float(r.get("return_pct", 0.0)), float(r.get("r_multiple", 0.0)),
+         float(r.get("max_gain_pct", 0.0)))
+        for r in closed
+    ]
+    out: Dict[str, Any] = {"actual": _stats(actual_pairs), "combos": []}
+    for i, cb in enumerate(combos):
+        pairs = []
+        for r in closed:
+            gq = r.get("gq")
+            if not gq or i >= len(gq) or gq[i] is None:
+                continue
+            ret, rm, mfe = gq[i]
+            pairs.append((float(ret), float(rm), float(mfe)))
+        stats = _stats(pairs)
+        stats.update(
+            {
+                "label": cb.get("label", f"combo{i}"),
+                "chand": cb.get("chand"),
+                "floors": cb.get("floors_name"),
+                "cap": cb.get("cap"),
+            }
+        )
+        out["combos"].append(stats)
+    return out
 
 
 def aggregate_ladder_kpis(rows: List[Dict[str, Any]], cost_pct: float = 0.25) -> Dict[str, Any]:

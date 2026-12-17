@@ -13,6 +13,7 @@ from src.horizon_analysis import (
     aggregate_gate_kpis,
     aggregate_horizons,
     aggregate_ladder_kpis,
+    aggregate_mfe_grid,
     aggregate_time_kpis,
     enrich_trade,
     horizon_returns,
@@ -386,6 +387,110 @@ class TestAggregateGateKpis(unittest.TestCase):
         self.assertEqual(g["rule_outcomes"], {"GATE_EXIT": 1, "EMA_BREAK_EXIT": 1})
         self.assertIn("maxdd_r", g["actual_v6"])
         self.assertIn("top10_avg_r", g["rule_no_cap"])
+
+
+class TestMfeTrailGrid(unittest.TestCase):
+    """Chandelier trail + no-gate walks (MFE-capture grid components)."""
+
+    ENTRY, SL, R = 100.0, 94.0, 6.0
+
+    @staticmethod
+    def _mk(closes, highs=None, lows=None, ema_fill=50.0):
+        n = len(closes)
+        highs = highs or [c + 1.0 for c in closes]
+        lows = lows or [c - 1.0 for c in closes]
+        rows = [(c, hi, lo, c, 1e6) for c, hi, lo in zip(closes, highs, lows)]
+        return _df(rows), np.full(n, ema_fill)
+
+    def test_chandelier_ratchets_with_peak(self) -> None:
+        # peak high 121 by idx6; chandelier 1R=6 -> stop 115 from next bar.
+        # d7 low 114 pierces it -> exit at 115 (far above the swing SL 94).
+        closes = [99.0, 99.0, 100.0, 104.0, 110.0, 116.0, 120.0, 117.0, 117.0]
+        highs = [100.0, 100.0, 101.0, 105.0, 111.0, 117.0, 121.0, 118.0, 118.0]
+        lows = [98.5, 98.5, 99.5, 103.5, 109.5, 115.5, 119.5, 114.0, 116.5]
+        df, ema9 = self._mk(closes, highs, lows)
+        res = walk_gate_ratchet(
+            df, ema9, entry_idx=2, entry_price=self.ENTRY, sl_init=self.SL,
+            gate_r=None, floors=(), max_hold_days=0, chand_k=1.0,
+        )
+        self.assertEqual(res["gr_gate"], "skipped")
+        self.assertNotEqual(res["gr_outcome"], "GATE_EXIT")
+        self.assertAlmostEqual(res["gr_exit_price"], 115.0, places=2)
+        self.assertAlmostEqual(res["gr_mfe_pct"], 21.0, places=1)  # high 121
+        self.assertAlmostEqual(res["gr_ret_pct"], 15.0, places=1)
+
+    def test_no_gate_never_produces_gate_exit(self) -> None:
+        # d3 close 104 < entry+1R=106 would fail a gate — with gate off the
+        # trade keeps riding to the data end instead.
+        closes = [99.0, 99.0, 100.0, 102.0, 103.0, 104.0, 105.0, 106.0]
+        df, ema9 = self._mk(closes)
+        res = walk_gate_ratchet(
+            df, ema9, entry_idx=2, entry_price=self.ENTRY, sl_init=self.SL,
+            gate_r=None, floors=(), max_hold_days=0, chand_k=0.0,
+        )
+        self.assertEqual(res["gr_gate"], "skipped")
+        self.assertEqual(res["gr_outcome"], "OPEN")
+        self.assertEqual(res["gr_hold_days"], 5)  # idx7 - idx2, data end
+
+    def test_empty_floors_is_noop(self) -> None:
+        closes = [99.0, 99.0, 100.0, 102.0, 103.0, 104.0, 103.0, 102.0, 101.0]
+        df, ema9 = self._mk(closes)
+        res = walk_gate_ratchet(
+            df, ema9, entry_idx=2, entry_price=self.ENTRY, sl_init=self.SL,
+            gate_r=None, floors=(), max_hold_days=0, chand_k=0.0,
+        )
+        self.assertEqual(res["gr_max_floor_tier"], 0.0)
+        self.assertEqual(res["gr_outcome"], "OPEN")
+
+    def test_parity_with_engine_when_stack_is_bare(self) -> None:
+        # chand=0, no floors, no gate, cap=15 must replicate _simulate_forward
+        from src.gap_backtester import _simulate_forward
+
+        closes = [99.0, 99.0, 100.0, 102.0, 105.0, 104.0, 101.0, 99.0, 100.0,
+                  103.0, 106.0, 104.0, 102.0, 105.0, 108.0, 107.0, 109.0, 110.0,
+                  111.0, 112.0, 113.0, 114.0, 115.0, 116.0, 117.0]
+        df, ema9 = self._mk(closes, ema_fill=101.0)  # EMA re-anchors active
+        eng, eng_exit = _simulate_forward(
+            df, 2, self.ENTRY, self.SL, ema9, 0.02, 15,
+        )
+        res = walk_gate_ratchet(
+            df, ema9, entry_idx=2, entry_price=self.ENTRY, sl_init=self.SL,
+            sl_buffer_pct=0.02, gate_r=None, floors=(), max_hold_days=15,
+            chand_k=0.0,
+        )
+        self.assertEqual(res["gr_outcome"], eng["outcome"])
+        self.assertAlmostEqual(res["gr_ret_pct"], eng["ret_pct"], places=2)
+        self.assertAlmostEqual(res["gr_mfe_pct"], eng["mfe_pct"], places=2)
+        self.assertEqual(res["gr_exit_date"], pd.Timestamp(df.index[eng_exit]).strftime("%Y-%m-%d"))
+
+
+class TestAggregateMfeGrid(unittest.TestCase):
+    def test_shapes_and_capture(self) -> None:
+        rows = [
+            {"outcome": "EMA_BREAK_EXIT", "return_pct": 10.0, "r_multiple": 2.0,
+             "max_gain_pct": 20.0,
+             "gq": [[12.0, 2.4, 20.0], [8.0, 1.6, 15.0]]},
+            {"outcome": "SL_HIT", "return_pct": -5.0, "r_multiple": -1.0,
+             "max_gain_pct": 6.0,
+             "gq": [[-5.0, -1.0, 6.0], [-2.0, -0.4, 4.0]]},
+            {"outcome": "OPEN", "return_pct": 0.0, "max_gain_pct": 0.0, "gq": None},
+        ]
+        combos = [
+            {"label": "chand=1R floors=none cap=none", "chand": 1.0,
+             "floors_name": "none", "cap": 0},
+            {"label": "chand=0R floors=be cap=15", "chand": 0.0,
+             "floors_name": "be", "cap": 15},
+        ]
+        g = aggregate_mfe_grid(rows, cost_pct=0.25, combos=combos)
+        self.assertEqual(g["actual"]["n"], 2)
+        # actual capture = (10-5)/(20+6) = 19.2%
+        self.assertAlmostEqual(g["actual"]["capture_pct"], 19.2, places=1)
+        c0 = g["combos"][0]
+        self.assertEqual(c0["n"], 2)
+        self.assertAlmostEqual(c0["capture_pct"], round(100.0 * (12 - 5) / (20 + 6), 1), places=1)
+        self.assertEqual(c0["label"], "chand=1R floors=none cap=none")
+        self.assertIn("kept10_pct", c0)
+        self.assertIn("maxdd_r", g["combos"][1])
 
 
 if __name__ == "__main__":
