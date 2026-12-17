@@ -26,6 +26,8 @@ fetcher:
   # killing Stage-2 monitoring until the next good scan. Abort instead.
   min_fetch_success_pct: 50.0     # Abort (non-zero exit, state untouched) below this % of symbols fetched
   min_fetched_symbols: 100        # Absolute floor; ignored when --limit is used for tiny test runs
+  market_cap_cache_days: 7         # state/market_caps.json TTL (Stage-3B mcap filter quotes)
+  min_mcap_coverage_pct: 50.0      # Abort when fewer than this % of requested symbols get a market-cap quote
   min_backtest_universe: 30       # Stage-3 floor; explicit --symbols / tiny --limit runs are exempt
 
 regime:
@@ -138,6 +140,12 @@ gap_pullback:
   require_both_ema_touch: true    # v2: Low must pierce BOTH EMA9 & EMA15; shallow EMA9-only touches lost money OOS (netPF 0.58)
   min_entry_price: 100.0          # v3: entry (bounce close) price band — INR 100-2000 validated both sides
   max_entry_price: 2000.0         # (0 disables the respective side); penny <100 IS netPF 0.86, >2k too thin
+  min_signal_price: 100.0         # USER FILTER: gap-day (signal) close must be > ₹100 — penny gap-downs
+                                  # can still bounce into the entry band; this excludes them at discovery
+                                  # in BOTH the scanners and the backtest (0 disables).
+  min_market_cap_cr: 1000.0       # USER FILTER: symbol market cap must be > ₹1000 Cr — checked at gap-day
+                                  # discovery / entry and on the backtest's traded symbols (0 disables).
+                                  # Unquotable symbols fail open (see src/market_cap.py coverage abort).
   ema_fast: 9                     # Rules 5/8/9: bounce must close above this EMA
   ema_slow: 15                    # Rule 4: secondary pullback target EMA
   ema_touch_tolerance_pct: 0.0    # Low must reach EMA * (1 + tol/100); 0 = exact touch or pierce
@@ -176,6 +184,8 @@ gap_scanner:
   alert_on_discovery: true        # Telegram "GAP WATCH" when a new gap day is found
   live_enabled: true              # Intraday leg on/off (EOD scanner always runs)
   max_watchlist: 80               # Cap on simultaneous pending gap candidates
+  max_chart_alerts: 12            # Annotated trade-plan chart PNGs per scan run (Stage-1/2 format);
+                                  # alerts beyond the budget fall back to the same caption as text
 
 intraday_discovery:
   interval_minutes: 30             # Full-universe forming-candle scan, subject to workflow cadence

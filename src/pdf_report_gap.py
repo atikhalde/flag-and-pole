@@ -82,9 +82,14 @@ def _rules_label(meta: Dict[str, Any]) -> str:
     cap = int(meta.get("max_hold_days", 15))
     # Kept terse on purpose: this string is drawn into fixed-width page headers
     # (banner subtitle, fontsize 8.3) — verified to fit within the page width.
+    extra = ""
+    if float(meta.get("min_signal_price", 0.0)) > 0:
+        extra += f" · close>₹{float(meta['min_signal_price']):g}"
+    if float(meta.get("min_market_cap_cr", 0.0)) > 0:
+        extra += f" · mc>₹{float(meta['min_market_cap_cr']):g}cr"
     return (
         f"{dows} · ₹{lo:g}–{hi_s} · risk {risk_lo:g}–{risk_hi:g}% · Gap {gap:g}–{max_gap:g}% + "
-        f"Close≥{cl:g}% → {touch} ≤{wait}d → bounce→SL−{buf:g}% → trail <EMA9 · cap {cap}d"
+        f"Close≥{cl:g}% → {touch} ≤{wait}d → bounce→SL−{buf:g}% → trail <EMA9 · cap {cap}d{extra}"
     )
 
 

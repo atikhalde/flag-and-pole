@@ -441,7 +441,10 @@ class TestV3EdgeGates(unittest.TestCase):
 
     def test_entry_price_band_can_be_widened(self) -> None:
         cfg = _cfg()
-        cfg["gap_pullback"] = dict(cfg["gap_pullback"], min_entry_price=0.0, max_entry_price=0.0)
+        # min_signal_price off too: this test isolates the ENTRY band at ₹52
+        cfg["gap_pullback"] = dict(
+            cfg["gap_pullback"], min_entry_price=0.0, max_entry_price=0.0, min_signal_price=0.0
+        )
         bars = [(o * 0.5, h * 0.5, l * 0.5, c * 0.5) for o, h, l, c in self._bars()]
         trades = _run(_make_df(bars), cfg=cfg)
         self.assertEqual(len(trades), 1)
@@ -472,12 +475,52 @@ class TestUniversePriceGate(unittest.TestCase):
     def test_price_gate_can_be_disabled_for_tests(self) -> None:
         cfg = _cfg()
         cfg["universe"] = dict(cfg["universe"], min_price=0.0, max_price=1e9)
-        # also disable the v3 entry-price band so only the universe gate is under test
-        cfg["gap_pullback"] = dict(cfg["gap_pullback"], min_entry_price=0.0, max_entry_price=0.0)
+        # also disable the v3 entry band + the signal-price floor so only the
+        # universe gate is under test
+        cfg["gap_pullback"] = dict(
+            cfg["gap_pullback"], min_entry_price=0.0, max_entry_price=0.0, min_signal_price=0.0
+        )
         bars = [(o * 0.1, h * 0.1, l * 0.1, c * 0.1) for o, h, l, c in self._bars()]
         trades = _run(_make_df(bars), cfg=cfg)
         self.assertEqual(len(trades), 1)
         self.assertAlmostEqual(trades[0].entry_price, 10.5, places=2)
+
+
+class TestSignalPriceGate(unittest.TestCase):
+    """USER FILTER: the gap-day (signal) close must be > ₹100 (strict)."""
+
+    @staticmethod
+    def _bars(signal_close: float):
+        """Flat warmup at prev, +5.5% open / +7% close gap, deep touch, green bounce."""
+        prev = round(signal_close / 1.07, 4)          # close ≈ +7%
+        open_ = round(prev * 1.055, 4)                # open ≈ +5.5% (inside 5-8%)
+        bars = [(prev, prev, prev, prev)] * 44
+        bars[40] = (open_, signal_close + 1.0, signal_close - 1.0, signal_close)
+        bars[41] = (signal_close, signal_close + 0.5, round(prev * 0.999, 4),
+                    round(signal_close * 0.995, 4))   # red deep touch (low <= EMAs)
+        bars[42] = (round(signal_close * 0.99, 4), round(signal_close * 1.005, 4),
+                    round(signal_close * 0.97, 4), round(signal_close * 0.998, 4))  # green bounce
+        bars[43] = (round(signal_close * 0.995, 4), round(signal_close * 1.0, 4),
+                    round(signal_close * 0.975, 4), round(signal_close * 0.985, 4))
+        return bars
+
+    def test_signal_close_exactly_100_is_rejected(self) -> None:
+        cfg = _cfg()
+        self.assertEqual(cfg["gap_pullback"]["min_signal_price"], 100.0)  # shipped floor
+        # entry band OFF so the [] can only come from the signal-price gate
+        cfg["gap_pullback"] = dict(cfg["gap_pullback"], min_entry_price=0.0, max_entry_price=0.0)
+        self.assertEqual(_run(_make_df(self._bars(100.0)), cfg=cfg), [])
+
+    def test_signal_close_above_100_passes(self) -> None:
+        trades = _run(_make_df(self._bars(105.0)), cfg=_cfg())
+        self.assertEqual(len(trades), 1)
+
+    def test_gate_disabled_allows_sub_100_signal(self) -> None:
+        cfg = _cfg()
+        cfg["gap_pullback"] = dict(
+            cfg["gap_pullback"], min_signal_price=0.0, min_entry_price=0.0, max_entry_price=0.0
+        )
+        self.assertEqual(len(_run(_make_df(self._bars(95.0)), cfg=cfg)), 1)
 
 
 class TestFuzzInvariants(unittest.TestCase):

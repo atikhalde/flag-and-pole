@@ -31,11 +31,13 @@ gap scan is replaced by per-candidate evaluation keyed on gap_date.
 
 from __future__ import annotations
 
+import html
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
 from src.gap_backtester import _floor_tick, _fmt_dt, _simulate_forward, compute_ema_pairs
+from src.market_cap import market_cap_ok
 
 # Alert triggers (session-ledger dedup keys; distinct from Stage-1/2 triggers)
 TRIGGER_GAP_WATCH = "GAP_WATCH"
@@ -71,6 +73,8 @@ def _gates(cfg: Dict[str, Any]) -> Dict[str, Any]:
         "max_risk": float(g.get("max_risk_pct", 25.0)),
         "min_entry": float(g.get("min_entry_price", 100.0)),
         "max_entry": float(g.get("max_entry_price", 2000.0)),
+        "min_signal_price": float(g.get("min_signal_price", 0.0)),
+        "min_mcap": float(g.get("min_market_cap_cr", 0.0)),
         "warmup": max(1, int(g.get("ema_warmup_bars", 20))),
         "hold_cap": int(g.get("max_hold_days", 15)),
         "fast": int(g.get("ema_fast", 9)),
@@ -114,6 +118,8 @@ def detect_gap_day(df: pd.DataFrame, cfg: Dict[str, Any], idx: Optional[int] = N
         return None
     if closes[k] < g["u_min"] or closes[k] > g["u_max"]:
         return None  # Stage-3 parity: universe price band on the signal-day close
+    if g["min_signal_price"] > 0.0 and closes[k] <= g["min_signal_price"]:
+        return None  # USER FILTER: gap-day close must be > ₹100 (penny gap-downs)
 
     return {
         "gap_date": _fmt_dt(df.index[k]),
@@ -131,11 +137,17 @@ def entry_decision(
     ema15: Any,
     candidate: Dict[str, Any],
     cfg: Dict[str, Any],
+    market_cap_cr: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Evaluate one pending gap candidate against the bars in `df` (last bar =
     latest settled session for the EOD scanner, the forming session for the
     intraday monitor).
+
+    `market_cap_cr` is the symbol's current market cap in ₹ Cr (None =
+    unverified → fail-open); the signal-price / market-cap USER FILTERS are
+    re-checked here so candidates queued BEFORE the filters existed still
+    cannot enter (new discoveries are filtered in `detect_gap_day`).
 
     Status:
       pending   window (gap + max_wait sessions) still open, trigger not hit
@@ -143,10 +155,18 @@ def entry_decision(
       expired   window closed without touch/bounce
       missed    bounce happened on an earlier bar (scanner was down) — the
                 backtest would have entered at that close; live cannot
-      rejected  trigger hit but a gate failed (entry band / risk band / SL)
+      rejected  trigger hit but a gate failed (entry band / risk band / SL /
+                signal price / market cap)
       error     gap_date missing from the data
     """
     g = _gates(cfg)
+    # USER FILTERS first — cheap, symbol-level, no bar work needed.
+    if g["min_signal_price"] > 0.0:
+        sc = float(candidate.get("signal_close") or 0.0)
+        if 0.0 < sc <= g["min_signal_price"]:
+            return {"status": "rejected", "reason": "signal_price", "signal_close": round(sc, 2)}
+    if not market_cap_ok(market_cap_cr, g["min_mcap"]):
+        return {"status": "rejected", "reason": "market_cap", "market_cap_cr": market_cap_cr}
     try:
         indexer = df.index.get_indexer([pd.Timestamp(str(candidate["gap_date"]))])
         g_idx = int(indexer[0]) if len(indexer) else -1
@@ -311,44 +331,60 @@ def _tv_link(symbol: str, tv_url_template: str) -> str:
 
 
 def format_watch_alert(cand: Dict[str, Any], cfg: Dict[str, Any], tv_url_template: str = "") -> str:
+    """Stage-1/2-style caption: header link + facts + 🎯 TRADE PLAN block."""
     g = _gates(cfg)
+    sym = html.escape(str(cand["symbol"]))
+    name = html.escape(str(cand.get("company_name") or sym)[:30])
     link = _tv_link(cand["symbol"], tv_url_template)
+    head = (
+        f"👀 <b>GAP WATCH: <a href='{link}'>{sym}</a></b> ({name})"
+        if link
+        else f"👀 <b>GAP WATCH: {sym}</b> ({name})"
+    )
     lines = [
-        f"👀 <b>STAGE 3B — GAP WATCH</b>",
-        f"<b>{cand['company_name']}</b> ({cand['symbol']})",
-        f"Gap day: <b>{cand['dow']} {cand['gap_date']}</b> · open <b>+{cand['gap_open_pct']:.2f}%</b>"
-        f" · close <b>+{cand['gap_close_pct']:.2f}%</b> (prev ₹{cand['prev_close']:.2f})",
-        f"Pullback window: <b>≤{g['max_wait']} sessions</b> for a deep EMA9/EMA15 touch,"
-        f" then a green bounce close above EMA9 = ENTRY",
-        f"Entry gates: ₹{g['min_entry']:g}–{g['max_entry']:g} · risk {g['min_risk']:g}–{g['max_risk']:g}%",
+        head,
+        f"🕒 Gap {cand['dow']} <b>{cand['gap_date']}</b> · open <b>+{cand['gap_open_pct']:.2f}%</b>"
+        f" → close <b>+{cand['gap_close_pct']:.2f}%</b> (prev ₹{cand['prev_close']:.2f})",
+        f"🔎 Window <b>≤{g['max_wait']} sessions</b> for a deep EMA9/EMA15 touch + green bounce close above EMA9",
+        "",
+        f"🎯 <b>TRADE PLAN (fires on the bounce close):</b>",
+        f"• <b>Entry:</b> bounce close · ₹{g['min_entry']:g}–{g['max_entry']:g} band"
+        f" · risk {g['min_risk']:g}–{g['max_risk']:g}%",
+        f"• <b>Stop Loss:</b> pullback swing low −{g['sl_buffer']:g}% (SL-first fills)",
+        f"• <b>Trail:</b> re-anchor below any Close &lt; EMA9 (monotonic, never down)",
+        f"• <b>Exit:</b> SL hit or {g['hold_cap']}-session cap · no TP (engine holds to trail/cap)",
     ]
-    if link:
-        lines.append(f"📊 {link}")
     return "\n".join(lines)
 
 
 def format_entry_alert(d: Dict[str, Any], cfg: Dict[str, Any], tv_url_template: str = "", forming: bool = False) -> str:
     g = _gates(cfg)
+    sym = html.escape(str(d["symbol"]))
+    name = html.escape(str(d.get("company_name") or sym)[:30])
     link = _tv_link(d["symbol"], tv_url_template)
-    head = "🚨 <b>STAGE 3B — GAP-PULLBACK ENTRY</b>"
-    if forming:
-        head = "⏳ <b>STAGE 3B — ENTRY FORMING (must hold into the close)</b>"
+    label = "ENTRY FORMING (must hold into the close)" if forming else "GAP-PULLBACK ENTRY"
+    icon = "⏳" if forming else "🚨"
+    head = (
+        f"{icon} <b>{label}: <a href='{link}'>{sym}</a></b> ({name})"
+        if link
+        else f"{icon} <b>{label}: {sym}</b> ({name})"
+    )
     lines = [
         head,
-        f"<b>{d['company_name']}</b> ({d['symbol']})",
-        f"Gap <b>{d['gap_date']}</b> (+{d['gap_open_pct']:.2f}% open / +{d['gap_close_pct']:.2f}% close)"
+        f"🕒 Gap <b>{d['gap_date']}</b> (+{d['gap_open_pct']:.2f}% / +{d['gap_close_pct']:.2f}%)"
         f" → touch <b>{d['touch_date']}</b> ({d['touch_ema']})"
         f" → bounce <b>{d['bounce_date']}</b> (wait {d['wait_days']}d)",
-        f"Entry (bounce close): <b>₹{d['entry_price']:.2f}</b> ·"
-        f" SL ₹{d['sl_price']:.2f} (swing ₹{d['swing_low']:.2f} −{g['sl_buffer']:g}%)"
-        f" · risk <b>{d['risk_pct']:.2f}%</b>",
-        f"Trail: SL static while Close ≥ EMA9; first Close &lt; EMA9 re-anchors the SL;"
-        f" exit on SL hit · no TP · cap {g['hold_cap']} sessions",
+        f"💹 Entry <b>₹{d['entry_price']:.2f}</b> · risk <b>{d['risk_pct']:.2f}%</b>"
+        f" · SL ₹{d['sl_price']:.2f} (swing ₹{d['swing_low']:.2f} −{g['sl_buffer']:g}%)",
+        "",
+        f"🎯 <b>TRADE PLAN:</b>",
+        f"• <b>Entry:</b> ₹{d['entry_price']:.2f} (bounce close above EMA9)",
+        f"• <b>Stop Loss:</b> ₹{d['sl_price']:.2f} (−{d['risk_pct']:.2f}% below swing low · SL-first fills)",
+        f"• <b>Trail:</b> re-anchor below any Close &lt; EMA9 (monotonic, never down)",
+        f"• <b>Exit:</b> SL hit or {g['hold_cap']}-session cap · no TP (engine holds to trail/cap)",
     ]
     if forming:
         lines.append("<i>Forming candle — the trigger must survive the close; EOD scan confirms.</i>")
-    if link:
-        lines.append(f"📊 {link}")
     return "\n".join(lines)
 
 
@@ -360,18 +396,29 @@ def format_exit_alert(pos: Dict[str, Any], res: Dict[str, Any], cfg: Dict[str, A
     arrow = " ▼ gapped through the stop (filled at the open)" if res.get("gap_through") else ""
     ret = float(res.get("return_pct", 0.0))
     sign = "✅" if ret > 0 else ("➖" if ret == 0 else "🛑")
+    r = float(res.get("r_multiple", 0.0))
+    hold = int(res.get("hold_days", 0))
+    sym = html.escape(str(pos["symbol"]))
+    name = html.escape(str(pos.get("company_name") or sym)[:30])
+    head = (
+        f"{sign} <b>EXIT {label}: <a href='{link}'>{sym}</a></b> ({name})"
+        if link
+        else f"{sign} <b>EXIT {label}: {sym}</b> ({name})"
+    )
     lines = [
-        f"{sign} <b>STAGE 3B — EXIT {label}</b>",
-        f"<b>{pos['company_name']}</b> ({pos['symbol']})",
-        f"Entry ₹{float(pos['entry_price']):.2f} ({pos['entry_date']}) →"
+        head,
+        f"🕒 Entry ₹{float(pos['entry_price']):.2f} ({pos['entry_date']}) →"
         f" exit <b>₹{float(res['exit_price']):.2f}</b> ({res['exit_date']})"
-        f" = <b>{ret:+.2f}%</b> ({float(res.get('r_multiple', 0.0)):+.2f}R)"
-        f" · held {int(res.get('hold_days', 0))} sessions{arrow}",
-        f"Initial SL ₹{float(pos['sl_price']):.2f} · active SL at exit ₹{float(res['final_sl_price']):.2f}"
-        f" · gap {pos['gap_date']}",
+        f" = <b>{ret:+.2f}%</b> ({r:+.2f}R)",
+        f"💹 Held {hold} sessions · gap {pos['gap_date']}{arrow}",
+        "",
+        f"🎯 <b>TRADE PLAN (as executed):</b>",
+        f"• <b>Entry:</b> ₹{float(pos['entry_price']):.2f} · initial SL ₹{float(pos['sl_price']):.2f}"
+        f" (swing −{g['sl_buffer']:g}%)",
+        f"• <b>Trail:</b> re-anchored to ₹{float(res['final_sl_price']):.2f} by the EMA9 rule (monotonic)",
+        f"• <b>Exit:</b> {label} @ ₹{float(res['exit_price']):.2f} = <b>{ret:+.2f}%</b> ({r:+.2f}R)"
+        f" in {hold} sessions",
     ]
-    if link:
-        lines.append(f"📊 {link}")
     return "\n".join(lines)
 
 
@@ -379,29 +426,52 @@ def format_breach_alert(pos: Dict[str, Any], res: Dict[str, Any], live_price: fl
     """Intraday SL breach: price has traded through the active stop — exit now."""
     link = _tv_link(pos["symbol"], tv_url_template)
     arrow = " (market gapped through the stop)" if res.get("gap_through") else ""
+    sym = html.escape(str(pos["symbol"]))
+    name = html.escape(str(pos.get("company_name") or sym)[:30])
+    head = (
+        f"🚨 <b>STOP BREACH (exit now): <a href='{link}'>{sym}</a></b> ({name})"
+        if link
+        else f"🚨 <b>STOP BREACH (exit now): {sym}</b> ({name})"
+    )
+    entry_p = float(pos["entry_price"])
+    live_ret = (live_price - entry_p) / entry_p * 100.0 if entry_p > 0 else 0.0
+    final_sl = float(res.get("final_sl_price", pos["final_sl_price"]))
     lines = [
-        "🚨 <b>STAGE 3B — STOP BREACH (exit now)</b>",
-        f"<b>{pos['company_name']}</b> ({pos['symbol']})",
-        f"Active SL ₹{float(res.get('final_sl_price', pos['final_sl_price'])):.2f} — live ₹{live_price:.2f}{arrow}",
-        f"Entry ₹{float(pos['entry_price']):.2f} ({pos['entry_date']}) · gap {pos['gap_date']}"
-        f" · the backtest exits here intraday; do not wait for the close",
+        head,
+        f"🕒 Entry ₹{entry_p:.2f} ({pos['entry_date']}) · gap {pos['gap_date']}",
+        f"💹 Active SL ₹{final_sl:.2f} — live ₹{live_price:.2f}{arrow}"
+        f" · open result <b>{live_ret:+.2f}%</b>",
+        "",
+        f"🎯 <b>TRADE PLAN (exit now):</b>",
+        f"• <b>Stop Loss:</b> ₹{final_sl:.2f} traded through — the backtest exits here intraday;"
+        f" do not wait for the close",
+        f"• <b>Entry:</b> ₹{entry_p:.2f} ({pos['entry_date']}) · risk was {float(pos.get('risk_pct', 0.0)):.2f}%",
+        f"• <b>After exit:</b> gap cooldown — no re-entry on this gap",
     ]
-    if link:
-        lines.append(f"📊 {link}")
     return "\n".join(lines)
 
 
 def format_trail_alert(pos: Dict[str, Any], new_sl: float, cfg: Dict[str, Any], tv_url_template: str = "") -> str:
+    g = _gates(cfg)
     link = _tv_link(pos["symbol"], tv_url_template)
+    sym = html.escape(str(pos["symbol"]))
+    name = html.escape(str(pos.get("company_name") or sym)[:30])
+    head = (
+        f"🔁 <b>TRAIL RE-ANCHOR (at today's close): <a href='{link}'>{sym}</a></b> ({name})"
+        if link
+        else f"🔁 <b>TRAIL RE-ANCHOR (at today's close): {sym}</b> ({name})"
+    )
+    old_sl = float(pos["final_sl_price"])
     lines = [
-        "🔁 <b>STAGE 3B — TRAIL RE-ANCHOR (at today's close)</b>",
-        f"<b>{pos['company_name']}</b> ({pos['symbol']})",
-        f"Forming candle is closing below EMA9 → SL moves to just under today's low:"
-        f" ₹{float(pos['final_sl_price']):.2f} → <b>₹{new_sl:.2f}</b>",
-        f"Entry ₹{float(pos['entry_price']):.2f} ({pos['entry_date']})",
+        head,
+        f"🕒 Entry ₹{float(pos['entry_price']):.2f} ({pos['entry_date']}) · gap {pos['gap_date']}",
+        f"💹 SL ₹{old_sl:.2f} → <b>₹{new_sl:.2f}</b> (forming candle closing below EMA9)",
+        "",
+        f"🎯 <b>TRADE PLAN:</b>",
+        f"• <b>Stop Loss:</b> ₹{old_sl:.2f} → ₹{new_sl:.2f} — just under today's low (monotonic, never down)",
+        f"• <b>Trail:</b> the next Close &lt; EMA9 re-anchors again at that candle's low −{g['sl_buffer']:g}%",
+        f"• <b>Exit:</b> SL hit or {g['hold_cap']}-session cap · no TP",
     ]
-    if link:
-        lines.append(f"📊 {link}")
     return "\n".join(lines)
 
 

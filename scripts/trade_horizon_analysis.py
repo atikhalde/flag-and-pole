@@ -55,6 +55,7 @@ from src.horizon_analysis import (
     enrich_trade,
     walk_gate_ratchet,
 )
+from src.market_cap import coverage_floor_pct, filter_symbols_by_market_cap
 from src.market_hours import now_ist
 from src.run_gap_backtest import _compute_warmup_bounds
 from src.run_visibility import publish_abort
@@ -236,6 +237,27 @@ def run_analysis(
                     )
                 )
         trades.sort(key=lambda tr: (tr.entry_date, tr.symbol))
+
+        # USER FILTER: market cap > ₹1000 Cr on this config's traded symbols
+        # (quotes come from the state cache; dropped symbol = all its trades).
+        if float(cfg.get("gap_pullback", {}).get("min_market_cap_cr", 0.0)) > 0 and trades:
+            traded = sorted({tr.symbol for tr in trades})
+            mcap_filter = filter_symbols_by_market_cap(traded, cfg)
+            trades = [tr for tr in trades if tr.symbol in mcap_filter["keep"]]
+            logger.info(
+                "Market-cap filter (%s): traded symbols %d → kept %d, dropped %d, unverified %d, coverage %.1f%%",
+                name, len(traded), len(mcap_filter["keep"]), len(mcap_filter["drop"]),
+                len(mcap_filter["unverified"]), mcap_filter["coverage_pct"],
+            )
+            floor = 0.0 if limit > 0 else coverage_floor_pct(cfg)
+            if mcap_filter["coverage_pct"] < floor:
+                msg = (
+                    f"Market-cap coverage {mcap_filter['coverage_pct']:.1f}% below the {floor:.0f}% floor "
+                    f"({len(mcap_filter['unverified'])}/{len(traded)} traded symbols unquotable)"
+                )
+                publish_abort(msg, {"coverage_pct": mcap_filter["coverage_pct"], "config": name})
+                raise SystemExit(f"ABORT: {msg}")
+
         summary = compute_gap_summary(trades, round_trip_cost_pct=cost_pct)
 
         # Enrich with horizons + TP ladder

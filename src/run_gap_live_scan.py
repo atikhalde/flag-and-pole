@@ -28,8 +28,9 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
+from src.chart_generator import generate_gap_chart
 from src.config_loader import load_config
 from src.data_fetcher import fetch_daily_batch
 from src.gap_scanner import (
@@ -44,6 +45,7 @@ from src.gap_scanner import (
     group_candidates,
     manage_position,
 )
+from src.market_cap import fetch_market_cap_cr, market_cap_ok
 from src.market_hours import is_nse_market_open, now_ist
 from src.run_visibility import publish_abort, write_job_summary
 from src.session_alert_ledger import SessionAlertLedger
@@ -148,10 +150,53 @@ def run_gap_live_scan(
     )
     tv_tpl = t_cfg["tradingview_url_template"]
 
-    def _send(trigger: str, symbol: str, setup: str, text: str) -> bool:
+    # Stage-1/2-style delivery: annotated trade-plan chart + the same caption
+    # (text fallback on chart failure / budget), identical to the EOD leg.
+    charts_dir = Path(cfg["runtime"]["charts_dir"])
+    charts_dir.mkdir(parents=True, exist_ok=True)
+    max_charts = int(s_cfg.get("max_chart_alerts", 12))
+    charts_sent = 0
+    min_mcap_cr = float(cfg.get("gap_pullback", {}).get("min_market_cap_cr", 0.0))
+    _mcap_memo: Dict[str, Any] = {}
+
+    def _mcap(symbol: str) -> Any:
+        if min_mcap_cr <= 0:
+            return None
+        key = str(symbol).strip().upper()
+        if key not in _mcap_memo:
+            try:
+                _mcap_memo[key] = fetch_market_cap_cr(key, cfg)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("market-cap lookup failed for %s: %s", key, exc)
+                _mcap_memo[key] = None
+        return _mcap_memo[key]
+
+    def _send(trigger: str, symbol: str, setup: str, text: str, chart_plan: Optional[Dict[str, Any]] = None) -> bool:
         if not session_ledger.is_eligible(now.date(), symbol, setup, trigger):
             return False
-        delivered = notifier.send_message(text)
+        nonlocal charts_sent
+        delivered = False
+        df = daily_map.get(symbol)
+        if (
+            chart_plan is not None
+            and df is not None
+            and not df.empty
+            and charts_sent < max_charts
+            and bool(t_cfg.get("send_charts", True))
+        ):
+            try:
+                chart_path = charts_dir / f"GAP_{symbol}_{trigger}_{setup}.png"
+                generate_gap_chart(
+                    symbol=symbol, df_daily=df, output_path=chart_path, plan=chart_plan
+                )
+                delivered = notifier.send_photo(chart_path, text)
+                if delivered:
+                    charts_sent += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Trade-plan chart failed for %s (%s): %s — sending text", symbol, trigger, exc)
+                delivered = False
+        if not delivered:
+            delivered = notifier.send_message(text)
         if delivered and not dry_run:
             session_ledger.mark_sent(now.date(), symbol, setup, trigger)
         return delivered
@@ -174,7 +219,17 @@ def run_gap_live_scan(
             if str(res.get("outcome")) in ("SL_HIT", "EMA_BREAK_EXIT") and str(res.get("exit_date")) == today.isoformat():
                 live_price = float(res["exit_price"])
                 text = format_breach_alert(pos, res, live_price, cfg, tv_tpl)
-                if _send(TRIGGER_LIVE_BREACH, sym, str(pos.get("gap_date") or ""), text):
+                breach_plan = dict(
+                    pos,
+                    kind="breach",
+                    final_sl_price=res.get("final_sl_price") or pos.get("final_sl_price"),
+                    live_price=live_price,
+                    outcome=res.get("outcome"),
+                    exit_date=res.get("exit_date"),
+                    exit_price=res.get("exit_price"),
+                )
+                if _send(TRIGGER_LIVE_BREACH, sym, str(pos.get("gap_date") or ""), text,
+                         chart_plan=breach_plan):
                     breaches += 1
                     logger.info("BREACH %s — stop at %.2f traded (fill %.2f)", sym, res["final_sl_price"], live_price)
                 else:
@@ -190,7 +245,8 @@ def run_gap_live_scan(
         stored_sl = float(pos.get("final_sl_price") or pos.get("sl_price") or 0.0)
         if new_sl > stored_sl + 1e-9:
             text = format_trail_alert(pos, new_sl, cfg, tv_tpl)
-            if _send(TRIGGER_LIVE_TRAIL, sym, str(pos.get("gap_date") or ""), text):
+            if _send(TRIGGER_LIVE_TRAIL, sym, str(pos.get("gap_date") or ""), text,
+                     chart_plan=dict(pos, kind="trail", new_sl=new_sl)):
                 trail_moves += 1
                 logger.info("TRAIL %s → SL %.2f at close", sym, new_sl)
             else:
@@ -204,7 +260,7 @@ def run_gap_live_scan(
         if df is None or df.empty or not queue:
             continue
         ema9, ema15 = compute_ema_for(df, cfg)
-        decision = entry_decision(df, ema9, ema15, queue[0], cfg)
+        decision = entry_decision(df, ema9, ema15, queue[0], cfg, market_cap_cr=_mcap(sym))
         if decision.get("status") != "entry":
             continue
         entry = dict(queue[0])
@@ -214,7 +270,8 @@ def run_gap_live_scan(
         )})
         entry["company_name"] = queue[0].get("company_name") or sym
         text = format_entry_alert(entry, cfg, tv_tpl, forming=True)
-        if _send(TRIGGER_LIVE_FORMING, sym, str(entry.get("gap_date") or ""), text):
+        if _send(TRIGGER_LIVE_FORMING, sym, str(entry.get("gap_date") or ""), text,
+                 chart_plan=dict(entry, kind="forming")):
             forming_entries += 1
             logger.info("FORMING ENTRY %s @ %.2f (must hold into the close)", sym, entry["entry_price"])
         else:
@@ -224,7 +281,8 @@ def run_gap_live_scan(
     write_job_summary(
         "Stage-3B gap live monitor — tick complete",
         f"- Monitored: **{len(all_syms)}** ({len(pos_syms)} positions, {len(watch_syms)} candidates)\n"
-        f"- SL breaches: **{breaches}** · trail moves: {trail_moves} · forming entries: {forming_entries}\n",
+        f"- SL breaches: **{breaches}** · trail moves: {trail_moves} · forming entries: {forming_entries}\n"
+        f"- Trade-plan charts sent: {charts_sent}\n",
     )
     logger.info(
         "Stage-3B Gap Live Monitor complete in %.1fs | Monitored=%d | Breaches=%d | Trail=%d | Forming=%d | Suppressed=%d",

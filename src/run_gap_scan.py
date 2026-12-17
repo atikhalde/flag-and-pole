@@ -28,10 +28,11 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
+from src.chart_generator import generate_gap_chart
 from src.config_loader import load_config
 from src.data_fetcher import fetch_daily_batch
 from src.gap_scanner import (
@@ -49,6 +50,7 @@ from src.gap_scanner import (
     group_candidates,
     manage_position,
 )
+from src.market_cap import fetch_market_cap_cr, market_cap_ok
 from src.market_hours import is_nse_candle_incomplete_today, is_nse_trading_day, now_ist
 from src.run_eod_scan import check_fetch_integrity, strip_incomplete_today_bar
 from src.run_visibility import publish_abort, write_job_summary
@@ -179,12 +181,60 @@ def run_gap_scan(
     tv_tpl = t_cfg["tradingview_url_template"]
     ts_ist = now.strftime("%Y-%m-%d %H:%M IST")
 
-    def _send(trigger: str, symbol: str, setup: str, text: str) -> bool:
-        """Session-deduped send. State updates NEVER depend on this result."""
+    # Stage-1/2-style delivery: annotated trade-plan chart + the same caption
+    # as the text path (which stays the fallback on chart failure / budget).
+    charts_dir = Path(cfg["runtime"]["charts_dir"])
+    charts_dir.mkdir(parents=True, exist_ok=True)
+    max_charts = int(s_cfg.get("max_chart_alerts", 12))
+    charts_sent = 0
+    min_mcap_cr = float(cfg.get("gap_pullback", {}).get("min_market_cap_cr", 0.0))
+    _mcap_memo: Dict[str, Any] = {}
+
+    def _mcap(symbol: str) -> Any:
+        """Cached market-cap lookup (None = unverified → fail-open)."""
+        if min_mcap_cr <= 0:
+            return None
+        key = str(symbol).strip().upper()
+        if key not in _mcap_memo:
+            try:
+                _mcap_memo[key] = fetch_market_cap_cr(key, cfg)
+            except Exception as exc:  # noqa: BLE001 — never fail a scan over a quote
+                logger.warning("market-cap lookup failed for %s: %s", key, exc)
+                _mcap_memo[key] = None
+        return _mcap_memo[key]
+
+    def _send(trigger: str, symbol: str, setup: str, text: str, chart_plan: Optional[Dict[str, Any]] = None) -> bool:
+        """Session-deduped send with optional trade-plan chart.
+
+        State updates NEVER depend on this result; a chart failure degrades
+        to the identical caption as a plain text message.
+        """
         if not session_ledger.is_eligible(now.date(), symbol, setup, trigger):
             logger.info("Dedup suppressed %s for %s (%s)", trigger, symbol, setup)
             return False
-        delivered = notifier.send_message(text)
+        nonlocal charts_sent
+        delivered = False
+        df = daily_map.get(symbol)
+        if (
+            chart_plan is not None
+            and df is not None
+            and not df.empty
+            and charts_sent < max_charts
+            and bool(t_cfg.get("send_charts", True))
+        ):
+            try:
+                chart_path = charts_dir / f"GAP_{symbol}_{trigger}_{setup}.png"
+                generate_gap_chart(
+                    symbol=symbol, df_daily=df, output_path=chart_path, plan=chart_plan
+                )
+                delivered = notifier.send_photo(chart_path, text)
+                if delivered:
+                    charts_sent += 1
+            except Exception as exc:  # noqa: BLE001 — alert must not die with the chart
+                logger.warning("Trade-plan chart failed for %s (%s): %s — sending text", symbol, trigger, exc)
+                delivered = False
+        if not delivered:
+            delivered = notifier.send_message(text)
         if delivered and not dry_run:
             session_ledger.mark_sent(now.date(), symbol, setup, trigger)
         return delivered
@@ -198,6 +248,8 @@ def run_gap_scan(
         "missed": 0,
         "data_missing": 0,
         "suppressed": 0,
+        "mcap_filtered": 0,
+        "charts_sent": 0,
     }
 
     # ------------------------------------------------- 1) manage open positions
@@ -228,7 +280,16 @@ def run_gap_scan(
             if already:
                 stats["suppressed"] += 1
             else:
-                _send(TRIGGER_GAP_EXIT, sym, str(pos.get("gap_date") or ""), text)
+                exit_plan = dict(
+                    pos,
+                    kind="exit",
+                    final_sl_price=res.get("final_sl_price") or pos.get("final_sl_price"),
+                    exit_date=res.get("exit_date"),
+                    exit_price=res.get("exit_price"),
+                    outcome=res.get("outcome"),
+                    hold_days=res.get("hold_days"),
+                )
+                _send(TRIGGER_GAP_EXIT, sym, str(pos.get("gap_date") or ""), text, chart_plan=exit_plan)
             stats["exits"] += 1
             logger.info(
                 "EXIT %s @ %.2f (%s, %s, %+.2f%%%s)",
@@ -243,7 +304,8 @@ def run_gap_scan(
         stored_sl = float(pos.get("final_sl_price") or pos.get("sl_price") or 0.0)
         if new_sl > stored_sl + 1e-9:
             if _send(TRIGGER_LIVE_TRAIL, sym, str(pos.get("gap_date") or ""),
-                     format_trail_alert(pos, new_sl, cfg, tv_tpl)):
+                     format_trail_alert(pos, new_sl, cfg, tv_tpl),
+                     chart_plan=dict(pos, kind="trail", new_sl=new_sl)):
                 logger.info("TRAIL %s → SL %.2f (confirmed at close)", sym, new_sl)
         pos["final_sl_price"] = res.get("final_sl_price", pos.get("final_sl_price"))
         pos["ema_break_date"] = res.get("ema_break_date", pos.get("ema_break_date", "-"))
@@ -266,7 +328,7 @@ def run_gap_scan(
             kept_candidates.extend(queue)
             continue
         ema9, ema15 = compute_ema_for(df, cfg)
-        decision = entry_decision(df, ema9, ema15, head, cfg)
+        decision = entry_decision(df, ema9, ema15, head, cfg, market_cap_cr=_mcap(sym))
         status = decision.get("status")
         if status == "pending":
             kept_candidates.append(head)
@@ -289,7 +351,8 @@ def run_gap_scan(
             open_symbols.add(sym)
             stats["entries"] += 1
             text = format_entry_alert(entry, cfg, tv_tpl)
-            if not _send(TRIGGER_GAP_ENTRY, sym, str(entry.get("gap_date") or ""), text):
+            if not _send(TRIGGER_GAP_ENTRY, sym, str(entry.get("gap_date") or ""), text,
+                         chart_plan=dict(entry, kind="entry")):
                 stats["suppressed"] += 1
             logger.info(
                 "ENTRY %s @ %.2f (gap %s, wait %d, risk %.2f%%)",
@@ -341,6 +404,12 @@ def run_gap_scan(
                 continue
             if (sym_u, gap["gap_date"]) in known_keys:
                 continue
+            # USER FILTER: verify market cap BEFORE the candidate enters the
+            # queue (unquoted symbols fail open — src/market_cap.py).
+            if min_mcap_cr > 0 and not market_cap_ok(_mcap(sym_u), min_mcap_cr):
+                stats["mcap_filtered"] += 1
+                logger.info("WATCH skipped %s: failed the ₹%.0f Cr market-cap floor", sym_u, min_mcap_cr)
+                continue
             cand = {
                 "symbol": sym_u,
                 "company_name": name_map.get(sym, sym),
@@ -353,7 +422,8 @@ def run_gap_scan(
             stats["watches"] += 1
             if bool(s_cfg.get("alert_on_discovery", True)):
                 text = format_watch_alert(cand, cfg, tv_tpl)
-                if not _send(TRIGGER_GAP_WATCH, sym_u, gap["gap_date"], text):
+                if not _send(TRIGGER_GAP_WATCH, sym_u, gap["gap_date"], text,
+                             chart_plan=dict(cand, kind="watch")):
                     stats["suppressed"] += 1
             logger.info("WATCH %s gap %s (+%.2f%%/+%.2f%%)", sym_u, gap["gap_date"], gap["gap_open_pct"], gap["gap_close_pct"])
     else:
@@ -375,12 +445,14 @@ def run_gap_scan(
         })
 
     elapsed = time.time() - t0
+    stats["charts_sent"] = charts_sent
     write_job_summary(
         "Stage-3B gap-pullback EOD scan — complete",
         f"- Scanned: **{len(daily_map)}** symbols\n"
         f"- Pending candidates: **{len(candidates)}** (new watches: {stats['watches']})\n"
         f"- Open positions: **{len(positions)}** (entries: {stats['entries']}, exits: {stats['exits']})\n"
-        f"- Expired: {stats['expired']} · Rejected at gates: {stats['rejected']} · Missed: {stats['missed']}\n",
+        f"- Expired: {stats['expired']} · Rejected at gates: {stats['rejected']} · Missed: {stats['missed']}\n"
+        f"- Market-cap floor filtered: {stats['mcap_filtered']} · Trade-plan charts sent: {stats['charts_sent'] if 'charts_sent' in stats else 0}\n",
     )
     logger.info(
         "Stage-3B Gap EOD Scan complete in %.1fs | Scanned=%d | Watch=%d(+%d) | Pos=%d | Entry=%d | Exit=%d | Expired=%d | Rejected=%d",
@@ -401,6 +473,8 @@ def run_gap_scan(
         "missed": stats["missed"],
         "data_missing": stats["data_missing"],
         "suppressed_by_dedup": stats["suppressed"],
+        "mcap_filtered": stats["mcap_filtered"],
+        "charts_sent": charts_sent,
         "dry_run": bool(dry_run),
     }
 
