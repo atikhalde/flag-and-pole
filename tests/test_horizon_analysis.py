@@ -12,9 +12,12 @@ from src.horizon_analysis import (
     HORIZONS,
     aggregate_horizons,
     aggregate_ladder_kpis,
+    aggregate_time_kpis,
     enrich_trade,
     horizon_returns,
+    time_overlay_return,
     walk_ladder,
+    walk_time_ladder,
 )
 
 
@@ -136,6 +139,133 @@ class TestEnrichAndAggregate(unittest.TestCase):
         self.assertEqual(lad["tp_touch_pct"]["tp1"], 50.0)
         self.assertIn("actual_no_tp", lad)
         self.assertIn("with_tp_ladder", lad)
+
+
+class TestWalkTimeLadder(unittest.TestCase):
+    """TP1 = d3, TP2 = d5, TP3 = d15 — books at the closes, SL first."""
+
+    @staticmethod
+    def _rising(n: int, start: float = 100.0, step: float = 4.0):
+        closes = [start + step * i for i in range(n)]
+        rows = [(c, c + 1.0, c - 1.0, c, 1e6) for c in closes]
+        return _df(rows), np.full(n, 50.0)  # ema9 far below -> no trail raise
+
+    def test_books_at_day_closes(self) -> None:
+        df, ema9 = self._rising(20)
+        res = walk_time_ladder(
+            df, ema9, entry_idx=2, entry_price=100.0, sl_init=95.0,
+            book_days=(3, 5, 15), book_fracs=(0.45, 0.30, 0.25),
+        )
+        # closes: idx2=108(entry) ... d3=idx5 ->120, d5=idx7 ->128, d15=idx17 ->168
+        # returns: +20%, +28%, +68% -> 0.45*20 + 0.30*28 + 0.25*68 = 9+8.4+17 = 34.4
+        self.assertAlmostEqual(res["tl_ret_pct"], 34.4, places=1)
+        self.assertTrue(res["tl_tp1_hit"] and res["tl_tp2_hit"] and res["tl_tp3_hit"])
+        self.assertEqual(res["tl_outcome"], "TIME_EXIT")
+        self.assertEqual(res["tl_hold_days"], 15)
+
+    def test_sl_wins_on_book_day(self) -> None:
+        df, ema9 = self._rising(20)
+        # pierce the stop ON session 3 -> SL fills first, no book happens
+        vals = df.to_numpy().copy()
+        vals[5, 2] = 94.0  # low at entry+3
+        df2 = pd.DataFrame(vals, columns=df.columns, index=df.index)
+        res = walk_time_ladder(
+            df2, ema9, entry_idx=2, entry_price=100.0, sl_init=95.0,
+            book_days=(3, 5, 15), book_fracs=(0.45, 0.30, 0.25),
+        )
+        self.assertFalse(res["tl_tp1_hit"])
+        self.assertEqual(res["tl_outcome"], "SL_HIT")
+        self.assertAlmostEqual(res["tl_ret_pct"], -5.0, places=1)  # exited at 95
+
+    def test_censor_at_data_end(self) -> None:
+        df, ema9 = self._rising(10)  # data ends at entry+7 < d15
+        res = walk_time_ladder(
+            df, ema9, entry_idx=2, entry_price=100.0, sl_init=95.0,
+            book_days=(3, 5, 15), book_fracs=(0.45, 0.30, 0.25),
+        )
+        self.assertTrue(res["tl_tp1_hit"] and res["tl_tp2_hit"])
+        self.assertFalse(res["tl_tp3_hit"])
+        self.assertEqual(res["tl_outcome"], "OPEN")  # last bar == data end
+        self.assertAlmostEqual(res["tl_frac_ridden"], 0.25, places=2)
+
+
+class TestTimeOverlay(unittest.TestCase):
+    """Exact books on the engine's actual path (arithmetic, no re-sim)."""
+
+    @staticmethod
+    def _trade(df, exit_pos: int, exit_price: float, outcome: str = "SL_HIT"):
+        return {
+            "entry_date": str(df.index[2].date()),
+            "exit_date": None if outcome == "OPEN" else str(df.index[exit_pos].date()),
+            "entry_price": 100.0,
+            "exit_price": exit_price,
+            "outcome": outcome,
+        }
+
+    @staticmethod
+    def _frame(closes):
+        rows = [(c, c + 1.0, c - 1.0, c, 1e6) for c in closes]
+        return _df(rows)
+
+    def test_exit_before_first_book(self) -> None:
+        df = self._frame([100.0] * 2 + [100.0, 105.0, 110.0] + [110.0] * 10)
+        tr = self._trade(df, exit_pos=3, exit_price=105.0)  # session 1
+        ov = time_overlay_return(tr, df)
+        self.assertEqual(ov["ov_books"], 0)
+        self.assertAlmostEqual(ov["ov_ret_pct"], 5.0, places=1)
+
+    def test_exit_on_book_day_no_book(self) -> None:
+        df = self._frame([100.0] * 3 + [110.0, 115.0, 120.0] + [120.0] * 10)
+        tr = self._trade(df, exit_pos=5, exit_price=115.0)  # exits DURING d3
+        ov = time_overlay_return(tr, df)
+        self.assertEqual(ov["ov_books"], 0)  # gone before the d3 close
+        self.assertAlmostEqual(ov["ov_ret_pct"], 15.0, places=1)
+
+    def test_partial_then_exit(self) -> None:
+        closes = [100.0] * 3 + [110.0, 115.0, 120.0, 125.0, 130.0] + [130.0] * 6
+        df = self._frame(closes)
+        tr = self._trade(df, exit_pos=7, exit_price=125.0)  # exits during d5
+        ov = time_overlay_return(tr, df)
+        # book 45% at d3 close (idx5 = 120 -> +20%), rest 55% at exit 125 (+25%)
+        self.assertEqual(ov["ov_books"], 1)
+        self.assertAlmostEqual(ov["ov_ret_pct"], 0.45 * 20 + 0.55 * 25, places=1)
+
+    def test_holds_past_d15_flattens_at_d15(self) -> None:
+        closes = [100.0] * 3 + [110.0] * 2 + [120.0] * 10 + [150.0] * 8
+        df = self._frame(closes)  # entry idx2; d3=idx5(120), d5=idx7(120), d15=idx17(150)
+        tr = self._trade(df, exit_pos=22, exit_price=150.0)  # engine would exit way later
+        ov = time_overlay_return(tr, df)
+        self.assertEqual(ov["ov_books"], 3)
+        # 0.45*(120/100-1) + 0.30*(120/100-1) + 0.25*(150/100-1) in %
+        self.assertAlmostEqual(ov["ov_ret_pct"], 0.45 * 20 + 0.30 * 20 + 0.25 * 50, places=1)
+
+    def test_open_trade_is_none(self) -> None:
+        df = self._frame([100.0] * 20)
+        tr = self._trade(df, exit_pos=10, exit_price=100.0, outcome="OPEN")
+        self.assertIsNone(time_overlay_return(tr, df))
+
+
+class TestAggregateTimeKpis(unittest.TestCase):
+    def test_shapes_and_book_rates(self) -> None:
+        rows = [
+            {"outcome": "EMA_BREAK_EXIT", "return_pct": 10.0, "ladder_ret_pct": 6.0,
+             "tl_ret_pct": 8.0, "tl_tp1_hit": True, "tl_tp2_hit": True,
+             "tl_tp3_hit": True, "tl_outcome": "TIME_EXIT",
+             "ov_ret_pct": 9.0, "ov_books": 3},
+            {"outcome": "SL_HIT", "return_pct": -5.0, "ladder_ret_pct": -5.0,
+             "tl_ret_pct": -5.0, "tl_tp1_hit": False, "tl_tp2_hit": False,
+             "tl_tp3_hit": False, "tl_outcome": "SL_HIT",
+             "ov_ret_pct": -5.0, "ov_books": 0},
+            {"outcome": "OPEN", "return_pct": 0.0},
+        ]
+        t = aggregate_time_kpis(rows, cost_pct=0.25)
+        self.assertEqual(t["actual_no_tp"]["n"], 2)
+        self.assertEqual(t["time_overlay"]["n"], 2)
+        self.assertEqual(t["book_rates_pct"]["walk_d3"], 50.0)
+        self.assertEqual(t["book_rates_pct"]["walk_d15"], 50.0)
+        self.assertEqual(t["book_rates_pct"]["overlay_avg_books"], 1.5)
+        self.assertEqual(t["time_walk_outcomes"], {"SL_HIT": 1, "TIME_EXIT": 1})
+        self.assertAlmostEqual(t["time_overlay"]["avg_pct"], 2.0, places=1)
 
 
 if __name__ == "__main__":

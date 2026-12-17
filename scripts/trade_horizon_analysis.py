@@ -49,6 +49,7 @@ from src.horizon_analysis import (
     HORIZONS,
     aggregate_horizons,
     aggregate_ladder_kpis,
+    aggregate_time_kpis,
     enrich_trade,
 )
 from src.market_hours import now_ist
@@ -84,12 +85,22 @@ CONFIG_OVERRIDES: Dict[str, Dict[str, Any]] = {
         "require_both_ema_touch": False,
         "max_risk_pct": 0.0,
     },
+    # One-factor-at-a-time decompositions of A (repo_v5): isolate how much of
+    # the edge comes from the deep-touch rule vs the 25% risk tail ceiling.
+    "no_deep": {
+        "require_both_ema_touch": False,
+    },
+    "no_riskcap": {
+        "max_risk_pct": 0.0,
+    },
 }
 
 CONFIG_LABELS = {
     "repo_v5": "A: repo v5 (live rules: gap5-8 Mon/Wed, ₹100-2k, wait<=4, deep touch, risk 3-25%)",
     "loose_v1": "B: loose pre-validation (wait<=10, any DOW/price, no risk band, EMA9-only touches)",
     "mid_v4": "C: mid (gap5-8 Mon/Wed, ₹100-2k, wait<=4, NO deep-touch, NO risk cap)",
+    "no_deep": "D: A minus deep-touch (EMA9-only touches allowed; risk 3-25% kept)",
+    "no_riskcap": "E: A minus risk cap (stops >25% allowed; deep touch kept)",
 }
 
 
@@ -206,6 +217,7 @@ def run_analysis(
 
         horizons = aggregate_horizons(rows, HORIZONS)
         ladder = aggregate_ladder_kpis(rows, cost_pct)
+        time_k = aggregate_time_kpis(rows, cost_pct)
         exp = EXPECTED_N.get(name)
         results[name] = {
             "label": CONFIG_LABELS[name],
@@ -219,6 +231,7 @@ def run_analysis(
             "summary": summary,
             "horizons": horizons,
             "ladder": ladder,
+            "time_ladder": time_k,
             "trades": rows,
             "scan_seconds": round(time.time() - t_scan, 1),
         }
@@ -244,19 +257,54 @@ def run_analysis(
 
 def _fmt_horizon_table(res: Dict[str, Any]) -> str:
     lines = [
-        "| T | n | cens | avg % | med % | win% | ≥4.5% | ≥10% | ≥18% | beat actual% |",
-        "|---|---|------|-------|-------|------|-------|------|------|--------------|",
+        "| T | n | cens | avg % | med % | win% | ≥4.5% | ≥10% | ≥18% | PF g/n | avg R | beat actual% |",
+        "|---|---|------|-------|-------|------|-------|------|------|--------|-------|--------------|",
     ]
     for T in HORIZONS:
         h = res["horizons"].get(str(T), {})
         if not h or not h.get("n"):
-            lines.append(f"| {T} | 0 | {h.get('censored', '-')} | - | - | - | - | - | - | - |")
+            lines.append(f"| {T} | 0 | {h.get('censored', '-')} | - | - | - | - | - | - | - | - | - |")
             continue
         lines.append(
             f"| {T} | {h['n']} | {h.get('censored', 0)} | {h['avg_pct']:+.2f} | "
             f"{h['median_pct']:+.2f} | {h['win_rate_pct']:.1f} | {h['pct_ge_4p5']:.1f} | "
-            f"{h['pct_ge_10']:.1f} | {h['pct_ge_18']:.1f} | {h.get('beat_actual_pct', '-')} |"
+            f"{h['pct_ge_10']:.1f} | {h['pct_ge_18']:.1f} | "
+            f"{h.get('pf_gross', '-')} / {h.get('pf_net', '-')} | "
+            f"{h.get('avg_r', '-')} | {h.get('beat_actual_pct', '-')} |"
         )
+    return "\n".join(lines)
+
+
+def _fmt_time_table(res: Dict[str, Any]) -> str:
+    tl = res.get("time_ladder", {})
+    lines = [
+        "| variant | n | win% | avg % | med % | PF gross/net | Σ % |",
+        "|---|---|------|-------|-------|--------------|-----|",
+    ]
+    labels = [
+        ("actual_no_tp", "actual (engine, no TP)"),
+        ("price_ladder", "price ladder (+4.5/10/18%)"),
+        ("time_overlay", "time books on actual path"),
+        ("time_walk", "time-ladder walk (SL→BE→trail)"),
+    ]
+    for key, label in labels:
+        s = tl.get(key, {})
+        if not s or not s.get("n"):
+            lines.append(f"| {label} | 0 | - | - | - | - | - |")
+            continue
+        lines.append(
+            f"| {label} | {s['n']} | {s['win_rate_pct']:.1f} | {s['avg_pct']:+.2f} | "
+            f"{s['median_pct']:+.2f} | {s.get('pf_gross', '-')} / {s.get('pf_net', '-')} | "
+            f"{s['sum_pct']:+.1f} |"
+        )
+    br = tl.get("book_rates_pct", {})
+    lines += [
+        "",
+        f"- Book execution: walk survived to d3 **{br.get('walk_d3', '-')}%** · "
+        f"d5 **{br.get('walk_d5', '-')}%** · d15 **{br.get('walk_d15', '-')}%** · "
+        f"overlay avg books/trade **{br.get('overlay_avg_books', '-')}**/3",
+        f"- Time-walk outcomes: {json.dumps(tl.get('time_walk_outcomes', {}))}",
+    ]
     return "\n".join(lines)
 
 
@@ -273,6 +321,8 @@ def render_markdown(result: Dict[str, Any]) -> str:
         f"- TP ladder: TP1 +{meta['tp_pct']['tp1']}% book45→BE, "
         f"TP2 +{meta['tp_pct']['tp2']}% book30→trail TP1, TP3 +{meta['tp_pct']['tp3']}% ride25 "
         f"(cost {meta['cost_pct']}% round trip)",
+        f"- Time ladder: TP1 = close of session 3, TP2 = close of session 5, "
+        f"TP3 = close of session 15 (book 45/30/25)",
         "",
     ]
     for name, res in result["configs"].items():
@@ -297,6 +347,10 @@ def render_markdown(result: Dict[str, Any]) -> str:
             f"- Actual (no TP): {json.dumps(res['ladder']['actual_no_tp'])}",
             f"- With TP ladder: {json.dumps(res['ladder']['with_tp_ladder'])}",
             f"- Ladder outcomes: {json.dumps(res['ladder']['ladder_outcomes'])}",
+            "",
+            "### Time-ladder overlay (TP1 = d3, TP2 = d5, TP3 = d15; book 45/30/25)",
+            "",
+            _fmt_time_table(res),
             "",
         ]
     out.append(f"_Elapsed {meta['elapsed_s']}s · engine: zero-look-ahead Stage-3B walk-forward_")

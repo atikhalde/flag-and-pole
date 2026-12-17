@@ -144,6 +144,170 @@ def walk_ladder(
     }
 
 
+def walk_time_ladder(
+    df: pd.DataFrame,
+    ema9: np.ndarray,
+    entry_idx: int,
+    entry_price: float,
+    sl_init: float,
+    book_days: Tuple[int, ...] = (3, 5, 15),
+    book_fracs: Tuple[float, ...] = (0.45, 0.30, 0.25),
+    sl_buffer_pct: float = 0.02,
+) -> Dict[str, Any]:
+    """TP ladder with TIME triggers instead of price targets.
+
+    Stage-3 structure, day-based: book 45% at the close of entry+3, book
+    30% at the close of entry+5, flatten the final 25% at the close of
+    entry+15. Same conservative conventions as `walk_ladder` and the
+    engine's `_simulate_forward`: the stop is checked FIRST every session
+    (open <= SL fills at the open — gap-through; a stop hit on a book day
+    wins and no book happens), after the first book the stop ratchets to
+    breakeven, and the monotonic EMA9 trail (floor-tick) runs on the
+    remainder the whole time.
+    """
+    opens = df["Open"].to_numpy(dtype=float)
+    highs = df["High"].to_numpy(dtype=float)
+    lows = df["Low"].to_numpy(dtype=float)
+    closes = df["Close"].to_numpy(dtype=float)
+    dates = df.index
+    n = len(df)
+
+    active_sl = float(sl_init)
+    frac = 1.0
+    booked_ret = 0.0
+    b1_hit = b2_hit = b3_hit = False
+    last_day = max(book_days)
+    last_k = min(n - 1, entry_idx + last_day)
+
+    exit_idx: Optional[int] = None
+    exit_price = 0.0
+    outcome = ""
+
+    for k in range(entry_idx + 1, last_k + 1):
+        o, h, l, c = opens[k], highs[k], lows[k], closes[k]
+
+        # Engine convention: stop checked FIRST (conservative tie-break)
+        if o <= active_sl:
+            exit_idx, exit_price, outcome = k, o, ""
+            break
+        if l <= active_sl:
+            exit_idx, exit_price, outcome = k, float(active_sl), ""
+            break
+
+        # Time books at the close of each stage day (position still open)
+        day = k - entry_idx
+        if day == book_days[0] and frac > 0.0 and not b1_hit:
+            w = min(book_fracs[0], frac)
+            booked_ret += w * (c / entry_price - 1.0) * 100.0
+            frac -= w
+            b1_hit = True
+            active_sl = max(active_sl, entry_price)      # book -> breakeven
+        elif day == book_days[1] and frac > 0.0 and not b2_hit:
+            w = min(book_fracs[1], frac)
+            booked_ret += w * (c / entry_price - 1.0) * 100.0
+            frac -= w
+            b2_hit = True
+        elif day == book_days[2] and frac > 0.0 and not b3_hit:
+            w = min(book_fracs[2], frac)
+            booked_ret += w * (c / entry_price - 1.0) * 100.0
+            frac -= w
+            b3_hit = True
+            exit_idx, exit_price, outcome = k, float(c), "TIME_EXIT"
+            break
+
+        # Gap strategy's monotonic EMA9 trail on the remainder
+        if c < ema9[k]:
+            new_sl = _floor_tick(l * (1.0 - sl_buffer_pct / 100.0))
+            active_sl = max(active_sl, new_sl)
+
+    if exit_idx is None:
+        exit_idx = last_k
+        exit_price = float(closes[last_k])
+        outcome = "TIME_EXIT" if last_k < n - 1 else "OPEN"
+
+    remaining_ret = (exit_price / entry_price - 1.0) * 100.0 if exit_price > 0 else 0.0
+    total_ret = booked_ret + frac * remaining_ret
+    risk_per_share = max(entry_price - float(sl_init), entry_price * 0.005)
+    tl_r = (total_ret / 100.0 * entry_price) / risk_per_share
+
+    return {
+        "tl_tp1_hit": b1_hit,          # booked at day 3
+        "tl_tp2_hit": b2_hit,          # booked at day 5
+        "tl_tp3_hit": b3_hit,          # flattened at day 15
+        "tl_ret_pct": round(total_ret, 2),
+        "tl_r": round(tl_r, 2),
+        "tl_exit_date": pd.Timestamp(dates[exit_idx]).strftime("%Y-%m-%d"),
+        "tl_exit_price": round(exit_price, 2),
+        "tl_outcome": outcome or ("SL_HIT" if not b1_hit and not b2_hit else "PARTIAL_EXIT"),
+        "tl_hold_days": int(exit_idx - entry_idx),
+        "tl_frac_ridden": round(frac, 2),
+    }
+
+
+def time_overlay_return(
+    trade: Dict[str, Any],
+    df: pd.DataFrame,
+    book_days: Tuple[int, ...] = (3, 5, 15),
+    book_fracs: Tuple[float, ...] = (0.45, 0.30, 0.25),
+) -> Optional[Dict[str, Any]]:
+    """Exact overlay of the time books on the ACTUAL engine exit path.
+
+    The engine's management (SL + EMA9 trail) is untouched — selling a
+    slice at a book day does not change the path of the remainder — so the
+    overlay is arithmetic, not a re-simulation:
+
+      * engine exits during session s: no book happens at close of s
+        (the position is already gone), books only for days d < s;
+      * engine still holding past day 15: the remainder flattens at the
+        day-15 close (the later engine exit is irrelevant);
+      * OPEN / unresolvable rows -> None.
+
+    Returns gross return components (cost applied once at aggregation),
+    mirroring how `return_pct` and `ladder_ret_pct` are gross.
+    """
+    if trade.get("outcome") == "OPEN":
+        return None
+    try:
+        entry_idx = int(df.index.get_loc(pd.Timestamp(trade["entry_date"])))
+        exit_idx = int(df.index.get_loc(pd.Timestamp(trade["exit_date"])))
+    except (KeyError, TypeError, ValueError):
+        return None
+    closes = df["Close"].to_numpy(dtype=float)
+    n = len(closes)
+    entry_price = float(trade["entry_price"])
+    if entry_price <= 0 or exit_idx <= entry_idx:
+        return None
+
+    exit_session = exit_idx - entry_idx
+    acc = 0.0
+    books = 0
+    final_day = 0
+    for d, f in zip(book_days, book_fracs):
+        if exit_session > d:
+            j = entry_idx + d
+            if j >= n:
+                return None                       # censored before book day
+            acc += f * (closes[j] / entry_price - 1.0) * 100.0
+            books += 1
+            final_day = d
+    remainder = 1.0 - sum(book_fracs[:books])
+    if remainder > 1e-9:
+        if exit_session > book_days[-1]:
+            j = entry_idx + book_days[-1]
+            if j >= n:
+                return None
+            px = float(closes[j])
+            final_day = book_days[-1]
+        else:
+            px = float(trade["exit_price"])
+        acc += remainder * (px / entry_price - 1.0) * 100.0
+    return {
+        "ov_ret_pct": round(acc, 2),
+        "ov_books": books,
+        "ov_final_day": final_day,
+    }
+
+
 def enrich_trade(
     trade: Dict[str, Any],
     df: pd.DataFrame,
@@ -153,7 +317,7 @@ def enrich_trade(
     max_hold_days: int,
     horizons: Tuple[int, ...] = HORIZONS,
 ) -> Dict[str, Any]:
-    """Attach horizon returns + ladder outcome to one engine trade row.
+    """Attach horizon returns + price/time ladder outcomes to one trade row.
 
     Returns the enriched row; adds `enrich_ok: False` when the entry bar is
     missing from the frame (should not happen with a shared fetch).
@@ -184,6 +348,21 @@ def enrich_trade(
         max_hold_days=max_hold_days,
     )
     row.update(lad)
+
+    tl = walk_time_ladder(
+        df=df,
+        ema9=ema9,
+        entry_idx=entry_idx,
+        entry_price=float(trade["entry_price"]),
+        sl_init=float(trade["sl_price"]),
+        sl_buffer_pct=sl_buffer_pct,
+    )
+    row.update(tl)
+
+    ov = time_overlay_return(trade, df)
+    row["ov_ret_pct"] = None if ov is None else ov["ov_ret_pct"]
+    row["ov_books"] = None if ov is None else ov["ov_books"]
+    row["ov_final_day"] = None if ov is None else ov["ov_final_day"]
     return row
 
 
@@ -205,6 +384,20 @@ def aggregate_horizons(
         beating = sum(
             1 for r in closed if float(r[key]) > float(r.get("return_pct", 0.0))
         )
+        # Gross/net profit factor + avg R of the fixed-T exit (same cost model
+        # as the engine: flat round-trip per trade).
+        gains = float(arr[arr > 0].sum())
+        losses = float(-arr[arr < 0].sum())
+        pf_gross = round(gains / losses, 2) if losses > 0 else None
+        net = arr - 0.25
+        n_gains = float(net[net > 0].sum())
+        n_losses = float(-net[net < 0].sum())
+        pf_net = round(n_gains / n_losses, 2) if n_losses > 0 else None
+        r_vals = [
+            float(r[key]) / float(r["risk_pct"])
+            for r in closed
+            if float(r.get("risk_pct") or 0) > 0
+        ]
         out[str(T)] = {
             "n": len(vals),
             "censored": n_cens,
@@ -216,9 +409,77 @@ def aggregate_horizons(
             "pct_ge_4p5": round(float((arr >= 4.5).mean() * 100.0), 1),
             "pct_ge_10": round(float((arr >= 10.0).mean() * 100.0), 1),
             "pct_ge_18": round(float((arr >= 18.0).mean() * 100.0), 1),
+            "pf_gross": pf_gross,
+            "pf_net": pf_net,
+            "avg_r": round(float(np.mean(r_vals)), 2) if r_vals else None,
             "beat_actual_pct": round(beating / len(closed) * 100.0, 1) if closed else None,
         }
     return out
+
+
+def aggregate_time_kpis(rows: List[Dict[str, Any]], cost_pct: float = 0.25) -> Dict[str, Any]:
+    """KPIs for the TIME ladder (TP1=d3, TP2=d5, TP3=d15) vs actual & price ladder.
+
+    Two time variants:
+      * time_overlay — exact books on the engine's actual path (current
+        management + 45/30/25 sliced at the day closes) — the clean
+        "what if we staged profit-taking by time" counterfactual;
+      * time_walk    — the Stage-3 ladder state machine with day triggers
+        (SL-only book -> breakeven -> trail, flatten at d15).
+    All returns gross; pf_net subtracts the flat round-trip cost once.
+    """
+    closed = [r for r in rows if r.get("outcome") != "OPEN"]
+
+    def _pf(rets: List[float], cost: float) -> Optional[float]:
+        net = [x - cost for x in rets]
+        gains = sum(x for x in net if x > 0)
+        losses = -sum(x for x in net if x < 0)
+        if losses <= 0:
+            return None
+        return round(gains / losses, 2)
+
+    def _stats(rets: List[float]) -> Dict[str, Any]:
+        if not rets:
+            return {}
+        arr = np.asarray(rets, dtype=float)
+        return {
+            "n": len(rets),
+            "win_rate_pct": round(float((arr > 0).mean() * 100.0), 1),
+            "avg_pct": round(float(arr.mean()), 2),
+            "median_pct": round(float(np.median(arr)), 2),
+            "pf_gross": _pf(rets, 0.0),
+            "pf_net": _pf(rets, cost_pct),
+            "sum_pct": round(float(arr.sum()), 1),
+        }
+
+    actual = [float(r.get("return_pct", 0.0)) for r in closed]
+    price_ladder = [float(r.get("ladder_ret_pct", 0.0)) for r in closed]
+    overlay = [
+        float(r["ov_ret_pct"]) for r in closed if r.get("ov_ret_pct") is not None
+    ]
+    walk = [float(r.get("tl_ret_pct", 0.0)) for r in closed]
+
+    n_ov = len(overlay) or 1
+    return {
+        "actual_no_tp": _stats(actual),
+        "price_ladder": _stats(price_ladder),
+        "time_overlay": _stats(overlay),
+        "time_walk": _stats(walk),
+        "book_rates_pct": {
+            # walk: share of trades that survived long enough to execute the book
+            "walk_d3": round(sum(1 for r in closed if r.get("tl_tp1_hit")) / len(closed) * 100.0, 1) if closed else 0.0,
+            "walk_d5": round(sum(1 for r in closed if r.get("tl_tp2_hit")) / len(closed) * 100.0, 1) if closed else 0.0,
+            "walk_d15": round(sum(1 for r in closed if r.get("tl_tp3_hit")) / len(closed) * 100.0, 1) if closed else 0.0,
+            # overlay: average number of executed books per trade (max 3)
+            "overlay_avg_books": round(
+                sum(int(r.get("ov_books") or 0) for r in closed) / n_ov, 2
+            ),
+        },
+        "time_walk_outcomes": {
+            o: sum(1 for r in closed if r.get("tl_outcome") == o)
+            for o in sorted({r.get("tl_outcome", "?") for r in closed})
+        },
+    }
 
 
 def aggregate_ladder_kpis(rows: List[Dict[str, Any]], cost_pct: float = 0.25) -> Dict[str, Any]:
