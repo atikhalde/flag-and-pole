@@ -74,19 +74,23 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Stage FIRST: a reset --hard before staging restores the previously
+          # committed outputs and silently discards this run's freshly written
+          # (tracked) files — that bug lost run #2's D/E decomposition results.
+          git add -A output/backtest/ || true
+          if git diff --staged --quiet; then
+            echo "No analysis outputs to commit."
+            exit 0
+          fi
+          git commit -m "chore(analysis): horizon + TP-ladder analysis ${TAG} [skip ci]"
           for attempt in 1 2 3; do
-            git fetch origin "${GITHUB_REF_NAME}"
-            git reset --hard "origin/${GITHUB_REF_NAME}"
-            git add -A output/backtest/ || true
-            if git diff --staged --quiet; then
-              echo "No analysis outputs to commit."
-              exit 0
-            fi
-            git commit -m "chore(analysis): horizon + TP-ladder analysis ${TAG} [skip ci]"
-            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+            if git fetch origin "${GITHUB_REF_NAME}" \
+              && git rebase "origin/${GITHUB_REF_NAME}" \
+              && git push origin "HEAD:${GITHUB_REF_NAME}"; then
               echo "Analysis outputs pushed on attempt $attempt."
               exit 0
             fi
+            git rebase --abort 2>/dev/null || true
             echo "Push race on attempt $attempt; retrying..."
             sleep 3
           done
