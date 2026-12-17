@@ -456,8 +456,8 @@ def generate_gap_chart(
             ax.axvspan(gap_x + 0.4, win_end + 0.5, color=SHELF_BG, alpha=0.05, zorder=1)
             ax.annotate(
                 f"pullback window ≤{window}d",
-                xy=((gap_x + 1 + win_end) / 2.0, lows[min(n - 1, win_end)]),
-                xytext=(0, -16), textcoords="offset points", ha="center",
+                xy=((gap_x + 1 + win_end) / 2.0, highs[gap_x]),
+                xytext=(0, -14), textcoords="offset points", ha="center",
                 color=TEXT_MUTED, fontsize=7.6,
             )
 
@@ -473,7 +473,7 @@ def generate_gap_chart(
     ax.plot(range(n), ema15, color="#38bdf8", linewidth=1.3, label="EMA15", zorder=4)
 
     # --- trade-plan levels ------------------------------------------------
-    def _level(price: Any, color: str, label: str, style: str = "--") -> None:
+    def _level(price: Any, color: str, label: str, style: str = "--", below: bool = False) -> None:
         try:
             p = float(price)
         except (TypeError, ValueError):
@@ -481,19 +481,21 @@ def generate_gap_chart(
         if p <= 0:
             return
         ax.axhline(p, color=color, linewidth=1.2, linestyle=style, alpha=0.9, zorder=5)
+        # axes-fraction x keeps the label inside the figure at the right edge
         ax.annotate(
-            f"{label} ₹{p:,.2f}", xy=(n - 1, p), xytext=(4, 3),
-            textcoords="offset points", color=color, fontsize=7.8,
-            fontweight="bold", va="bottom",
+            f"{label} ₹{p:,.2f}", xy=(0.995, p), xycoords=("axes fraction", "data"),
+            xytext=(-3, -6 if below else 6), textcoords="offset points",
+            ha="right", va="top" if below else "bottom",
+            color=color, fontsize=7.8, fontweight="bold",
         )
 
     _level(plan.get("entry_price"), UP_COL, "Entry")
-    _level(plan.get("sl_price"), STOP_COL, "SL")
+    _level(plan.get("sl_price"), STOP_COL, "SL", below=True)
     final_sl = plan.get("final_sl_price") or plan.get("new_sl")
     if final_sl and plan.get("kind") in ("trail", "breach", "exit"):
-        _level(final_sl, "#f97316", "Trail SL", style="-.")
+        _level(final_sl, "#f97316", "Trail SL", style="-.", below=True)
     if plan.get("kind") == "trail":
-        _level(plan.get("new_sl"), "#f97316", "New SL", style="-.")
+        _level(plan.get("new_sl"), "#f97316", "New SL", style="-.", below=True)
 
     # --- event markers ----------------------------------------------------
     def _mark(day: Any, price: Any, marker: str, color: str, label: str, above: bool = False) -> None:
@@ -555,8 +557,12 @@ def generate_gap_chart(
     ax.tick_params(colors=TEXT_MUTED, labelsize=8)
     ax.legend(loc="upper left", fontsize=8, framealpha=0.25, labelcolor=TEXT_MAIN)
     step = max(1, n // 8)
-    ax.set_xticks(list(range(0, n, step)))
-    ax.set_xticklabels([dates[i].strftime("%d %b") for i in range(0, n, step)], fontsize=8)
+    ticks = list(range(0, n, step))
+    ax.set_xticks(ticks)
+    ax.tick_params(axis="x", labelbottom=False, pad=6)   # dates live on the volume panel
+    axv.set_xticks(ticks)
+    axv.set_xticklabels([dates[i].strftime("%d %b") for i in ticks], fontsize=8)
+    axv.tick_params(axis="x", pad=6)
     ax.set_xlim(-0.7, n - 0.3)
     pad = max((highs.max() - lows.min()) * 0.06, 0.5)
     ax.set_ylim(lows.min() - pad, highs.max() + pad)
