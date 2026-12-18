@@ -1,20 +1,20 @@
 {
   "version": "V2.1 Core + Coil",
-  "updated_at_ist": "2026-12-17 15:00:41 IST",
-  "scan_date": "2026-12-17",
+  "updated_at_ist": "2026-12-18 10:00:48 IST",
+  "scan_date": "2026-12-18",
   "dropped_incomplete_live_bar": false,
-  "universe_scanned": 2444,
+  "universe_scanned": 2447,
   "nifty_regime": {
     "available": true,
     "regime_ok": true,
-    "ret20_pct": 1.54,
-    "ret63_pct": 10.8,
+    "ret20_pct": 0.42,
+    "ret63_pct": 10.35,
     "above_50sma": true,
-    "nifty_close": 25616.5,
-    "as_of": "2026-12-17",
+    "nifty_close": 25621.25,
+    "as_of": "2026-12-18",
     "nse_breadth50_pct": 36.7,
     "nse_breadth_above": 881,
-    "nse_breadth_total": 2400,
+    "nse_breadth_total": 2401,
     "breadth_ok": false
   },
   "nse_breadth50": {
@@ -23,9 +23,9 @@
     "breadth_ok": false,
     "breadth50_pct": 36.7,
     "above_count": 881,
-    "total_count": 2400,
+    "total_count": 2401,
     "min_threshold_pct": 40.0,
-    "as_of": "2026-12-17"
+    "as_of": "2026-12-18"
   },
   "alerts_paused": true,
   "pause_reason": "nse_breadth_paused",
