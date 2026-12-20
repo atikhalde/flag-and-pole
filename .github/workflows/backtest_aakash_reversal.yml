@@ -47,4 +47,5 @@ jobs:
             output/backtest/aakash_reversal_backtest_*.csv
             output/backtest/aakash_reversal_backtest_*.pdf
             output/backtest/aakash_reversal_factors_*.csv
+            output/backtest/aakash_reversal_candidate_screens_*.csv
           if-no-files-found: error

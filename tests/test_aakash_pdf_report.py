@@ -1,5 +1,6 @@
 import pandas as pd
 from src.pdf_report_aakash import summarize, build_factor_analysis, generate_aakash_pdf
+from src.aakash_reversal_research import candidate_screens
 
 
 def sample_trades():
@@ -25,5 +26,8 @@ def test_report_stats_factor_segments_and_pdf(tmp_path):
     factors = build_factor_analysis(trades)
     assert {"factor", "segment", "n", "net_pf"}.issubset(factors.columns)
     assert "market_cap_band" in set(factors.factor)
+    screens = candidate_screens(trades)
+    assert "Baseline (all trades)" in set(screens.candidate)
+    assert "Recent (2025 onward; already observed)" in set(screens["sample"])
     path = generate_aakash_pdf(trades, tmp_path / "report.pdf", {"date_from":"2024-01-01", "date_to":"2024-12-31"})
     assert path.exists() and path.stat().st_size > 1000
