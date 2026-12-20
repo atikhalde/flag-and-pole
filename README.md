@@ -246,3 +246,15 @@ python -m src.run_gap_live_scan --force --dry-run
 #    Yahoo & NSE are unreachable.
 python scripts/dryrun.py
 ```
+
+### Aakash Reversal Backtest
+
+Run locally (writes a trade-level CSV report under `output/backtest/`):
+
+```bash
+python -m src.run_aakash_reversal_backtest --period 2y --limit 100
+python -m src.run_aakash_reversal_backtest --period 5y --limit 0
+python -m src.run_aakash_reversal_backtest --period 2y --symbols RELIANCE,TCS
+```
+
+The manual GitHub Actions workflow `Aakash Reversal Historical Backtest` accepts the same period, symbol-limit, and optional symbol-list inputs and uploads the CSV as an artifact. Weekly setup conditions use completed weekly candles; entries are at daily close when it is at least the previous session's close and high. The initial stop is 0.2% below the signal week's low, the first target is 2R, and EMA15 ratchets the stop upward. If a daily bar hits both stop and target, the backtest assumes the stop occurred first.

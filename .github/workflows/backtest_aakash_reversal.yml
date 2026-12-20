@@ -1,0 +1,47 @@
+name: Aakash Reversal Historical Backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: Historical lookback
+        required: true
+        default: 2y
+        type: choice
+        options: [6mo, 1y, 2y, 3y, 5y]
+      limit:
+        description: Maximum NSE symbols (0 = all)
+        required: true
+        default: "100"
+        type: string
+      symbols:
+        description: Optional comma-separated symbols
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run Aakash Reversal backtest
+        run: >-
+          python -m src.run_aakash_reversal_backtest
+          --period "${{ inputs.period }}"
+          --limit "${{ inputs.limit }}"
+          ${{ inputs.symbols != '' && format('--symbols "{0}"', inputs.symbols) || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aakash-reversal-backtest-report
+          path: output/backtest/aakash_reversal_backtest_*.csv
+          if-no-files-found: error
