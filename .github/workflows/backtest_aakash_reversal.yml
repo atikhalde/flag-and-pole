@@ -43,5 +43,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: aakash-reversal-backtest-report
-          path: output/backtest/aakash_reversal_backtest_*.csv
+          path: |
+            output/backtest/aakash_reversal_backtest_*.csv
+            output/backtest/aakash_reversal_backtest_*.pdf
           if-no-files-found: error
