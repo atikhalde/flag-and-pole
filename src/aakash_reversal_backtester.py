@@ -21,6 +21,14 @@ class AakashReversalTrade:
     setup_swing_low: float
     initial_stop: float
     target_price: float
+    setup_body_range_pct: float
+    setup_close_position_pct: float
+    setup_close_vs_prev_high_pct: float
+    setup_sweep_below_prev_low_pct: float
+    prior_5w_low_descent_pct: float
+    entry_breakout_pct: float
+    initial_risk_pct: float
+    hold_sessions: int = 0
     exit_time: str = ""
     exit_price: float = 0.0
     exit_reason: str = "OPEN"
@@ -102,7 +110,14 @@ def backtest_entries(symbol: str, daily: pd.DataFrame,
         setup_date = pd.Timestamp(weekly.index[wi]).normalize()
         if setup_date < available_from:
             continue
-        setup_low = float(weekly.iloc[wi]["Low"])
+        setup_bar = weekly.iloc[wi]
+        setup_prev = weekly.iloc[wi - 1]
+        setup_low = float(setup_bar["Low"])
+        setup_high = float(setup_bar["High"])
+        setup_open = float(setup_bar["Open"])
+        setup_close = float(setup_bar["Close"])
+        setup_span = setup_high - setup_low
+        prior_week_lows = [float(weekly.iloc[wi-j]["Low"]) for j in range(1, 10)]
         entry_dates = d.index[d.index > max(setup_date, available_from)]
         entry_date = None
         prior = None
@@ -136,6 +151,13 @@ def backtest_entries(symbol: str, daily: pd.DataFrame,
             setup_swing_low=setup_low,
             initial_stop=initial_stop,
             target_price=target,
+            setup_body_range_pct=(setup_close - setup_open) / setup_span * 100,
+            setup_close_position_pct=(setup_close - setup_low) / setup_span * 100,
+            setup_close_vs_prev_high_pct=(setup_close / float(setup_prev["High"]) - 1) * 100,
+            setup_sweep_below_prev_low_pct=(prior_week_lows[0] - setup_low) / prior_week_lows[0] * 100,
+            prior_5w_low_descent_pct=(prior_week_lows[4] - prior_week_lows[0]) / prior_week_lows[4] * 100,
+            entry_breakout_pct=(entry / float(prior["High"]) - 1) * 100,
+            initial_risk_pct=(entry - initial_stop) / entry * 100,
         )
 
         for exit_day in d.index[d.index > entry_date]:
@@ -165,6 +187,7 @@ def backtest_entries(symbol: str, daily: pd.DataFrame,
             trade.exit_price = float(d.loc[last, "Close"])
             trade.exit_reason = "END_OF_DATA"
         trade.return_pct = (trade.exit_price / entry - 1.0) * 100.0
+        trade.hold_sessions = int(((d.index > entry_date) & (d.index <= pd.Timestamp(trade.exit_time))).sum())
         trades.append(trade)
         # No overlapping positions per symbol. Resume searching only after exit.
         available_from = pd.Timestamp(trade.exit_time)
