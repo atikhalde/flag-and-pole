@@ -249,7 +249,7 @@ python scripts/dryrun.py
 
 ### Aakash Reversal Backtest
 
-Run locally (writes a trade-level CSV report under `output/backtest/`):
+Run locally (writes trade-level CSV and executive PDF reports under `output/backtest/`):
 
 ```bash
 python -m src.run_aakash_reversal_backtest --period 2y --limit 100

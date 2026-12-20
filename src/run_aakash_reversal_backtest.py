@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import pandas as pd
 from src.aakash_reversal_backtester import backtest_entries, trades_to_frame, weekly_setup_mask
+from src.pdf_report_aakash import generate_aakash_pdf, summarize
 from src.config_loader import REPO_ROOT, load_config
 from src.data_fetcher import fetch_daily_batch
 from src.market_cap import fetch_market_caps_cr
@@ -41,21 +42,30 @@ def main() -> None:
     end = pd.Timestamp.utcnow().tz_localize(None).normalize()
     if scanner_rows:
         dates = [datetime.strptime(r["Date"].strip(), "%d-%m-%Y %I:%M %p").date() for r in scanner_rows]
-        earliest = pd.Timestamp(min(dates))
-        start = (earliest - pd.Timedelta(days=120)).strftime("%Y-%m-%d")
+        eff_start = pd.Timestamp(min(dates))
+        start = (eff_start - pd.Timedelta(days=120)).strftime("%Y-%m-%d")
     else:
-        start = (end - pd.Timedelta(days=days + 120)).strftime("%Y-%m-%d")
+        eff_start = end - pd.Timedelta(days=days)
+        start = (eff_start - pd.Timedelta(days=120)).strftime("%Y-%m-%d")
     data = fetch_daily_batch(symbols, start=start, end=(end + pd.Timedelta(days=1)).strftime("%Y-%m-%d"))
+    if not data:
+        raise RuntimeError(f"No historical OHLC data downloaded for {len(symbols)} requested symbols; refusing to create a misleading empty backtest report")
     trades = []
     for symbol, frame in data.items():
         # Warmup feeds weekly-history calculations; report only entries in requested window.
         trades.extend(t for t in backtest_entries(symbol, frame, caps.get(symbol))
-                      if scanner_rows or pd.Timestamp(t.entry_time) >= end - pd.Timedelta(days=days))
+                      if scanner_rows or pd.Timestamp(t.entry_time) >= eff_start)
     report = trades_to_frame(trades)
     out = REPO_ROOT / "output" / "backtest"
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"aakash_reversal_backtest_{args.period}_{end:%Y%m%d}.csv"
+    pdf_path = out / f"aakash_reversal_backtest_{args.period}_{end:%Y%m%d}.pdf"
     report.to_csv(path, index=False)
+    generate_aakash_pdf(report, pdf_path, {
+        "date_from": eff_start.strftime("%Y-%m-%d"),
+        "date_to": end.strftime("%Y-%m-%d"),
+        "symbols_fetched": len(data),
+    })
     if scanner_rows:
         entry_keys = {(t.symbol, t.setup_week) for t in trades}
         weekly_keys = set()
@@ -90,9 +100,11 @@ def main() -> None:
         print(f"Weekly setups matched {sum(x['weekly_setup_found'] for x in reconciliation)}/{len(reconciliation)}; "
               f"daily entries matched {sum(x['daily_entry_found'] for x in reconciliation)}/{len(reconciliation)}")
     print(f"Aakash Reversal backtest complete: {len(trades)} trades across {len(data)}/{len(symbols)} symbols")
-    print(f"Report: {path}")
-    if not report.empty:
-        print(f"Win rate: {(report.return_pct > 0).mean():.1%} | Mean return: {report.return_pct.mean():+.2f}%")
+    print(f"CSV report: {path}")
+    print(f"PDF report: {pdf_path}")
+    stats = summarize(report)
+    print(f"Trades: {stats['trades']} | Net win rate: {stats['win_rate']:.1f}% | "
+          f"Avg net: {stats['avg_net']:+.2f}% | Net PF: {stats['net_pf']:.2f}")
 
 if __name__ == "__main__":
     main()
