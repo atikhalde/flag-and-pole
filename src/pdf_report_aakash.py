@@ -5,6 +5,7 @@ from typing import Any
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
 import pandas as pd
+from src.aakash_reversal_research import candidate_screens
 
 COST_PCT = 0.25
 
@@ -97,7 +98,7 @@ def _add_table_page(pdf: PdfPages, title: str, frame: pd.DataFrame, rows_per_pag
         if chunk.empty:
             ax.text(.5, .5, "No data in this section", ha="center", va="center", fontsize=12)
         else:
-            display = chunk.copy().fillna("")
+            display = chunk.astype(object).where(pd.notna(chunk), "")
             table = ax.table(cellText=display.values, colLabels=display.columns, loc="center", cellLoc="center")
             table.auto_set_font_size(False)
             table.set_fontsize(font_size)
@@ -173,6 +174,11 @@ def generate_aakash_pdf(trades: pd.DataFrame, output_path: str | Path,
             for col in ["win_rate_net_pct", "avg_gross_pct", "avg_net_pct", "net_pf", "avg_R"]:
                 shown[col] = pd.to_numeric(shown[col], errors="coerce").round(2)
         _add_table_page(pdf, "Factor diagnostics — descriptive segments, not proof of predictive edge", shown, rows_per_page=30, font_size=7)
+        screens = candidate_screens(trades, cost_pct)
+        if not screens.empty:
+            for col in ["net_win_pct", "avg_net_pct", "net_pf", "avg_r"]:
+                screens[col] = pd.to_numeric(screens[col], errors="coerce").round(2)
+        _add_table_page(pdf, "Exploratory candidate screens — NOT selected production rules; recent sample is already observed", screens, rows_per_page=20, font_size=7)
         if trades.empty:
             _add_table_page(pdf, "Trade register", pd.DataFrame())
         else:

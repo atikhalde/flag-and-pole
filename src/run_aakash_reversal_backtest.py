@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 from src.aakash_reversal_backtester import backtest_entries, trades_to_frame, weekly_setup_mask
 from src.pdf_report_aakash import build_factor_analysis, generate_aakash_pdf, summarize
+from src.aakash_reversal_research import candidate_screens
 from src.config_loader import REPO_ROOT, load_config
 from src.data_fetcher import fetch_daily_batch
 from src.market_cap import fetch_market_caps_cr
@@ -61,8 +62,10 @@ def main() -> None:
     path = out / f"aakash_reversal_backtest_{args.period}_{end:%Y%m%d}.csv"
     pdf_path = out / f"aakash_reversal_backtest_{args.period}_{end:%Y%m%d}.pdf"
     factors_path = out / f"aakash_reversal_factors_{args.period}_{end:%Y%m%d}.csv"
+    screens_path = out / f"aakash_reversal_candidate_screens_{args.period}_{end:%Y%m%d}.csv"
     report.to_csv(path, index=False)
     build_factor_analysis(report).to_csv(factors_path, index=False)
+    candidate_screens(report).to_csv(screens_path, index=False)
     generate_aakash_pdf(report, pdf_path, {
         "date_from": eff_start.strftime("%Y-%m-%d"),
         "date_to": end.strftime("%Y-%m-%d"),
@@ -105,6 +108,7 @@ def main() -> None:
     print(f"CSV report: {path}")
     print(f"PDF report: {pdf_path}")
     print(f"Factor diagnostics CSV: {factors_path}")
+    print(f"Candidate screen CSV (exploratory): {screens_path}")
     stats = summarize(report)
     print(f"Trades: {stats['trades']} | Net win rate: {stats['win_rate']:.1f}% | "
           f"Avg net: {stats['avg_net']:+.2f}% | Net PF: {stats['net_pf']:.2f}")
