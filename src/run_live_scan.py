@@ -27,6 +27,8 @@ from src.live_triggers import evaluate_live_daily_triggers
 from src.market_hours import is_nse_market_open, now_ist
 from src.pattern_detector import detect_daily_pattern, evaluate_nifty_regime
 from src.run_visibility import publish_abort, publish_pause, write_job_summary
+from src.stage2_pullback import live_check as stage2_pullback_live_check
+from src.stage2_pullback import watched_symbols
 from src.telegram_notifier import TelegramNotifier
 from src.universe import load_custom_watchlist
 
@@ -81,16 +83,24 @@ def run_live_scan(
         period=cfg["fetcher"].get("daily_period", "15mo"),
     )
     regime = evaluate_nifty_regime(nifty_df, cfg=cfg)
+
+    state_dir = Path(cfg["runtime"]["state_dir"])
+    state_dir.mkdir(parents=True, exist_ok=True)
+
+    # --- Stage-2 failure → EMA pullback watch (add-on) ----------------------
+    # Read the watch list BEFORE the guards decide anything: this add-on trades
+    # a confirmed failure's reclaim, so it must keep firing on a tick where the
+    # breakout guards are paused, and its symbols have to join the fetch list.
+    pullback_syms = watched_symbols(cfg)
+
+    pause_reason: str | None = None
     if not regime["regime_ok"]:
         logger.warning(
             "V2 NIFTY Regime Guard PAUSED live triggers: NIFTY 20d return %.2f%% < %.2f%%.",
             regime["ret20_pct"],
             float(r_cfg.get("min_nifty_20d_return_pct", -3.0)),
         )
-        return {"skipped": True, "reason": "nifty_regime_paused", "nifty_regime": regime}
-
-    state_dir = Path(cfg["runtime"]["state_dir"])
-    state_dir.mkdir(parents=True, exist_ok=True)
+        pause_reason = "nifty_regime_paused"
 
     candidates_file = state_dir / "coiled_candidates.json"
 
@@ -110,7 +120,7 @@ def run_live_scan(
     breadth_is_stale = _is_breadth_stale(saved_br_as_of, wl_state.get("scan_date"))
     saved_ok = saved_breadth.get("breadth_ok")
 
-    if breadth_guard_on and saved_breadth.get("enforced") and saved_ok is False:
+    if pause_reason is None and breadth_guard_on and saved_breadth.get("enforced") and saved_ok is False:
         if breadth_is_stale:
             logger.warning(
                 "EOD Breadth50 flag (%.1f%%, as of %s) is STALE — not pausing live triggers on it. "
@@ -133,7 +143,19 @@ def run_live_scan(
                 notifier=None,
                 enabled=False,
             )
-            return {"skipped": True, "reason": "nse_breadth_paused", "nifty_regime": regime, "nse_breadth50": saved_breadth}
+            pause_reason = "nse_breadth_paused"
+
+    # A paused guard suppresses the BREAKOUT triggers only. With nothing on the
+    # pullback watch there is no work at all, so keep the original fast exit.
+    guards_ok = pause_reason is None
+    if not guards_ok and not pullback_syms:
+        logger.info("Live triggers paused (%s) and no Stage-2 pullback watch names — nothing to evaluate.", pause_reason)
+        return {
+            "skipped": True,
+            "reason": pause_reason,
+            "nifty_regime": regime,
+            "nse_breadth50": saved_breadth,
+        }
 
     # Custom-watchlist symbols are scored with the CONFIGURED FLOOR, not the live
     # reading: `detect_daily_pattern` returns None whenever the breadth it is
@@ -156,15 +178,22 @@ def run_live_scan(
             if isinstance(candidate, dict) and candidate.get("symbol") and candidate.get("sl_mode") and "above_150sma" in candidate:
                 cand_map[candidate["symbol"]] = candidate
 
-    # Merge custom watchlist symbols so they are always monitored live
-    custom_syms = load_custom_watchlist(cfg["universe"]["custom_watchlist_abs"])
-    all_syms = list(dict.fromkeys(list(cand_map.keys()) + custom_syms))
+    # Merge custom watchlist symbols so they are always monitored live. With a
+    # guard paused we skip the breakout side entirely — only the pullback watch
+    # symbols are fetched/evaluated on that tick.
+    custom_syms = load_custom_watchlist(cfg["universe"]["custom_watchlist_abs"]) if guards_ok else []
+    all_syms = list(
+        dict.fromkeys((list(cand_map.keys()) if guards_ok else []) + custom_syms + pullback_syms)
+    )
 
     if not all_syms:
-        logger.info("No candidates in coiled_candidates.json or custom_watchlist.txt. Run Stage-1 EOD first.")
-        return {"skipped": False, "monitored": 0, "triggers_fired": 0}
+        logger.info("No candidates in coiled_candidates.json, custom_watchlist.txt or the Stage-2 pullback watch. Run Stage-1 EOD first.")
+        return {"skipped": False, "monitored": 0, "triggers_fired": 0, "pullback_watch": 0, "pullback_alerts": []}
 
-    logger.info("Stage-2 V2.1 Live Daily Scan checking %d symbols (%d coiled + %d custom)...", len(all_syms), len(cand_map), len(custom_syms))
+    logger.info(
+        "Stage-2 V2.1 Live Daily Scan checking %d symbols (%d coiled + %d custom + %d pullback-watch)...",
+        len(all_syms), len(cand_map) if guards_ok else 0, len(custom_syms), len(pullback_syms),
+    )
 
     # Fetch 15mo Daily OHLCV with live-day NaN repair (fast because <= 40 symbols!)
     daily_map = fetch_daily_batch(
@@ -213,7 +242,7 @@ def run_live_scan(
 
     # For custom watchlist symbols not already in coiled_candidates.json, evaluate prior-day V2.1 daily pattern
     min_wl_score = float(cfg["scoring"]["min_watchlist_score"])
-    for sym in custom_syms:
+    for sym in (custom_syms if guards_ok else []):
         if sym not in cand_map and sym in daily_map and len(daily_map[sym]) >= 50:
             df_prior = daily_map[sym].iloc[:-1]
             setup, _ = detect_daily_pattern(sym, sym, df_prior, cfg, nifty_df=nifty_df, breadth50_pct=saved_br_pct)
@@ -239,7 +268,7 @@ def run_live_scan(
     skipped_already_sent: List[str] = []
     seen_this_run: set[str] = set()
 
-    for sym, cand in cand_map.items():
+    for sym, cand in (cand_map.items() if guards_ok else []):
         if not force and not is_nse_market_open(now_ist(), buffer_after_close_min=0):
             logger.info("Market closed during live scan; stopping delivery.")
             break
@@ -299,20 +328,48 @@ def run_live_scan(
     if not dry_run:
         ledger.save()
 
+    # --- Stage-2 failure → EMA pullback LIVE entry alerts -------------------
+    # Fires on TODAY's forming candle the moment a failed setup reclaims EMA9 +
+    # VWAP on a green bar. Independent of the breakout guards by design.
+    market_open = force or is_nse_market_open(now_ist(), buffer_after_close_min=0)
+    try:
+        pullback = stage2_pullback_live_check(
+            cfg=cfg,
+            daily_map=daily_map,
+            session_ledger=session_ledger,
+            notifier=notifier,
+            charts_dir=charts_dir,
+            now=now,
+            dry_run=dry_run,
+            market_open=market_open,
+        )
+    except Exception as exc:  # noqa: BLE001 - the add-on must never break Stage-2
+        logger.exception("Stage-2 pullback live check failed: %s", exc)
+        pullback = {"enabled": True, "error": str(exc), "alerts": []}
+
     logger.info(
-        "Stage-2 V2.1 Live Scan done in %.1fs | Monitored=%d | New Triggers=%d | SkippedDup=%d",
+        "Stage-2 V2.1 Live Scan done in %.1fs | Monitored=%d | New Triggers=%d | SkippedDup=%d"
+        " | PullbackWatch=%d | PullbackEntries=%d",
         time.time() - t0,
         len(cand_map),
         len(fired),
         len(skipped_already_sent),
+        int(pullback.get("watching", 0) or 0),
+        len(pullback.get("alerts", []) or []),
     )
     fired_syms = ", ".join(str(e.get("symbol")) for e in fired)
+    pullback_syms_fired = ", ".join(str(s) for s in (pullback.get("alerts") or []))
     write_job_summary(
         "Stage-2 Live scan — complete",
         f"- Monitored: **{len(cand_map)}**\n"
         f"- New triggers: **{len(fired)}**"
         + (f" ({fired_syms})" if fired_syms else "")
-        + f"\n- Suppressed by daily setup dedup: **{len(skipped_already_sent)}**\n",
+        + f"\n- Suppressed by daily setup dedup: **{len(skipped_already_sent)}**\n"
+        f"- Stage-2 pullback watch: **{int(pullback.get('watching', 0) or 0)}** tracked,"
+        f" **{len(pullback.get('alerts', []) or [])}** live entry alert(s)"
+        + (f" ({pullback_syms_fired})" if pullback_syms_fired else "")
+        + "\n"
+        + (f"- Breakout triggers paused: `{pause_reason}` (pullback watch still evaluated)\n" if pause_reason else ""),
     )
     return {
         "skipped": False,
@@ -322,6 +379,9 @@ def run_live_scan(
         "triggers_fired": len(fired),
         "skipped_already_sent": skipped_already_sent,
         "events": [{"symbol": e["symbol"], "trigger": e["trigger_type"], "price": e["live_price"]} for e in fired],
+        "paused": pause_reason,
+        "pullback_watch": int(pullback.get("watching", 0) or 0),
+        "pullback_alerts": list(pullback.get("alerts", []) or []),
     }
 
 

@@ -58,6 +58,42 @@ def build_universe(n_setups: int = 6, n_duds: int = 180) -> dict[str, pd.DataFra
     return out
 
 
+def build_failed_frame() -> tuple[pd.DataFrame, str, str]:
+    """
+    A Stage-1 pre-breakout alert that FAILED the very next session, then reset
+    under EMA9/EMA15 and reclaimed them on a green candle — the exact chain the
+    new Stage-2 pullback add-on watches. Reuses the unit-test fixture shape and
+    pads it with a quiet uptrend so the frame ends on the dry run's pinned
+    session (2026-11-20). Returns (frame, alert_date, fail_date).
+    """
+    from test_stage2_pullback import _failure_frame
+
+    pattern, _alert, _fail, _reset, _entry = _failure_frame()
+    pattern = pattern.copy()
+    pattern.index = pd.bdate_range(end="2026-11-20", periods=len(pattern))
+    alert_date = pattern.index[-4].strftime("%Y-%m-%d")
+    fail_date = pattern.index[-3].strftime("%Y-%m-%d")
+
+    n_pad = 240 - len(pattern)
+    pad_idx = pd.bdate_range(end=pattern.index[0] - pd.Timedelta(days=1), periods=n_pad)
+    pad_closes = np.linspace(
+        float(pattern["Close"].iloc[0]) * 0.90, float(pattern["Close"].iloc[0]) * 0.999, n_pad
+    )
+    pad = pd.DataFrame(
+        {
+            "Open": pad_closes * 0.997,
+            "High": pad_closes * 1.006,
+            "Low": pad_closes * 0.994,
+            "Close": pad_closes,
+            "Volume": 1_000_000.0,
+        },
+        index=pad_idx,
+    )
+    frame = pd.concat([pad, pattern])
+    assert frame.index[-1].strftime("%Y-%m-%d") == "2026-11-20", frame.index[-1]
+    return frame, alert_date, fail_date
+
+
 def flatten_frame(df: pd.DataFrame) -> pd.DataFrame:
     """Guard against a MultiIndex (yfinance group_by='ticker') leaking in."""
     if isinstance(df.columns, pd.MultiIndex):
@@ -72,6 +108,8 @@ def main() -> int:
     args = ap.parse_args()
 
     universe = build_universe()
+    failed_frame, failed_alert_date, failed_fail_date = build_failed_frame()
+    universe["FAILED"] = failed_frame          # Stage-1 alert → Stage-2 failure → reclaim
 
     import src.config_loader as cl
     import src.run_backtest as rb
@@ -103,6 +141,12 @@ def main() -> int:
         charts.mkdir()
         (state / "sent_alerts.json").write_text(
             json.dumps({"alerted_symbols": {}}), encoding="utf-8"
+        )
+        # Stage-1 alerted FAILED pre-breakout; the next session rolled over. The
+        # shared session ledger is what the pullback add-on discovers from.
+        (state / "daily_alerts.json").write_text(
+            json.dumps({"alerts": [[failed_alert_date, "FAILED", "2026-11-10", "PRE_BREAKOUT"]]}),
+            encoding="utf-8",
         )
         wl = td / "empty_watchlist.txt"
         wl.write_text("# none\n", encoding="utf-8")
@@ -163,6 +207,12 @@ def main() -> int:
         check("dry run leaves the ledger untouched",
               led.get("total_alerted_symbols", 0) == 0)
 
+        pb = s1.get("stage2_pullback", {}) or {}
+        check("tracks the Stage-2 failure (alerted → rolled over)",
+              "FAILED" in (pb.get("discovered") or []), f"{pb.get('discovered')}")
+        check("fires the EOD catch-up pullback entry",
+              "FAILED" in (pb.get("alerts") or []), f"{pb.get('alerts')}")
+
         print("\n── STAGE 2: live scan ─────────────────────────────────────────")
         target = cands[0]["symbol"] if cands else "SETUP00"
         lu = dict(universe)
@@ -176,6 +226,21 @@ def main() -> int:
             s: lu[s] for s in symbols if s in lu
         }
 
+        # Seed the watch list the EOD leg owns, so the LIVE leg is verified on
+        # today's forming candle too (its own dedup keeps it to one alert/day).
+        (state / "stage2_pullback_watch.json").write_text(
+            json.dumps({
+                "version": "stage2-pullback v1",
+                "watch": [{
+                    "symbol": "FAILED", "company_name": "Failed Setup Ltd",
+                    "alert_date": failed_alert_date, "setup_date": "2026-11-10",
+                    "fail_date": failed_fail_date, "status": "watching",
+                }],
+                "history": [],
+            }),
+            encoding="utf-8",
+        )
+
         s2 = live.run_live_scan(cfg=cfg, force=True, dry_run=True)
         check("monitors the Stage-1 watchlist", s2.get("monitored", 0) >= len(cands),
               f"{s2.get('monitored')}")
@@ -188,6 +253,11 @@ def main() -> int:
                   ("GAP_AND_GO", "BREAKOUT", "BREAKOUT_TRIGGER", "SPRING_RETEST",
                    "COIL_WATCH", "TIGHT_COIL"), str(s2["events"][0].get("trigger")))
         check("renders a live chart", len(list(charts.glob("LIVE_*.png"))) >= 1)
+        check("fires the LIVE pullback entry on the forming candle",
+              "FAILED" in (s2.get("pullback_alerts") or []),
+              f"watch={s2.get('pullback_watch')} alerts={s2.get('pullback_alerts')}")
+        check("renders the pullback trade-plan chart",
+              len(list(charts.glob("PULLBACK_*.png"))) >= 1)
 
         if not args.quick:
             print("\n── STAGE 3: backtest PDF ──────────────────────────────────────")

@@ -570,3 +570,206 @@ def generate_gap_chart(
     fig.savefig(out, dpi=140, facecolor=BG_FIG)
     plt.close(fig)
     return out
+
+
+# --------------------------------------------------------------------------- #
+# Stage-2 failure → EMA9/EMA15 pullback-reclaim chart (same dark theme)
+# --------------------------------------------------------------------------- #
+
+def generate_pullback_chart(
+    symbol: str,
+    df_daily: pd.DataFrame,
+    output_path: str | Path,
+    plan: Optional[Dict[str, Any]] = None,
+    lookback_bars: int = 60,
+) -> Path:
+    """Annotated pullback-entry chart: candles + EMA9/EMA15 + VWAP + the Stage-1
+    alert day, the failure close, the pullback reset, the reclaim candle and the
+    trade-plan levels the alert caption prints.
+
+    `plan` may carry: alert_date, fail_date, fail_close, pullback_date,
+    pullback_close, entry_date, entry_price, sl_price, risk_pct, entry_ema9,
+    entry_ema15, entry_vwap, sessions_since_fail, track_days.
+    """
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    plan = dict(plan or {})
+
+    df = df_daily.sort_index().tail(lookback_bars).copy()
+    if df.empty:
+        raise ValueError(f"no bars to chart for {symbol}")
+    n = len(df)
+    dates = [pd.Timestamp(d) for d in df.index]
+    date_to_x = {d.strftime("%Y-%m-%d"): i for i, d in enumerate(dates)}
+    opens = df["Open"].to_numpy(dtype=float)
+    highs = df["High"].to_numpy(dtype=float)
+    lows = df["Low"].to_numpy(dtype=float)
+    closes = df["Close"].to_numpy(dtype=float)
+    vols = df["Volume"].to_numpy(dtype=float) if "Volume" in df.columns else np.zeros(n)
+
+    close_s = pd.Series(closes)
+    ema9 = close_s.ewm(span=9, adjust=False).mean().to_numpy()
+    ema15 = close_s.ewm(span=15, adjust=False).mean().to_numpy()
+    vwap = (highs + lows + closes) / 3.0
+
+    fig = plt.figure(figsize=(13.2, 7.6), dpi=140, facecolor=BG_FIG)
+    gs = gridspec.GridSpec(
+        2, 1, height_ratios=[3.4, 1.1], hspace=0.08,
+        left=0.06, right=0.97, top=0.86, bottom=0.09,
+    )
+    ax = fig.add_subplot(gs[0], facecolor=BG_AX)
+    axv = fig.add_subplot(gs[1], sharex=ax, facecolor=BG_AX)
+    for a in (ax, axv):
+        a.grid(True, color=GRID_COL, linewidth=0.6, alpha=0.6)
+        for spine in a.spines.values():
+            spine.set_color("#263040")
+            spine.set_linewidth(0.8)
+
+    # --- event shading ----------------------------------------------------
+    alert_x = date_to_x.get(str(plan.get("alert_date") or "")[:10])
+    if alert_x is not None:
+        ax.axvspan(alert_x - 0.45, alert_x + 0.45, color=SHELF_BG, alpha=0.10, zorder=1)
+        ax.annotate(
+            "Stage-1 alert", xy=(alert_x, highs[alert_x]), xytext=(0, 14),
+            textcoords="offset points", ha="center", color=SHELF_BG,
+            fontsize=8.0, fontweight="bold",
+        )
+    fail_x = date_to_x.get(str(plan.get("fail_date") or "")[:10])
+    pull_x = date_to_x.get(str(plan.get("pullback_date") or "")[:10])
+    if fail_x is not None:
+        win_end = min(n - 1, fail_x + max(1, int(plan.get("track_days") or 10)))
+        if win_end > fail_x:
+            ax.axvspan(fail_x + 0.45, win_end + 0.5, color=STOP_COL, alpha=0.045, zorder=1)
+            ax.annotate(
+                f"pullback watch ≤{int(plan.get('track_days') or 10)}d",
+                xy=((fail_x + 1 + win_end) / 2.0, highs[fail_x]),
+                xytext=(0, -14), textcoords="offset points", ha="center",
+                color=TEXT_MUTED, fontsize=7.6,
+            )
+
+    # --- candles + indicator lines ---------------------------------------
+    for i in range(n):
+        col = UP_COL if closes[i] >= opens[i] else DOWN_COL
+        ax.plot([i, i], [lows[i], highs[i]], color=col, linewidth=0.9, zorder=2)
+        lo, hi = min(opens[i], closes[i]), max(opens[i], closes[i])
+        if hi - lo < 1e-9:
+            hi = lo + max(highs[i] * 0.001, 0.05)
+        ax.plot([i, i], [lo, hi], color=col, linewidth=4.0, solid_capstyle="butt", zorder=3)
+    ax.plot(range(n), ema9, color="#f59e0b", linewidth=1.3, label="EMA9", zorder=4)
+    ax.plot(range(n), ema15, color="#38bdf8", linewidth=1.3, label="EMA15", zorder=4)
+    ax.plot(range(n), vwap, color="#a78bfa", linewidth=1.0, linestyle=":",
+            label="VWAP (H+L+C)/3", zorder=4)
+
+    # --- trade-plan levels ------------------------------------------------
+    def _level(price: Any, color: str, label: str, style: str = "--", below: bool = False) -> None:
+        try:
+            p = float(price)
+        except (TypeError, ValueError):
+            return
+        if p <= 0:
+            return
+        ax.axhline(p, color=color, linewidth=1.2, linestyle=style, alpha=0.9, zorder=5)
+        ax.annotate(
+            f"{label} ₹{p:,.2f}", xy=(0.006, p), xycoords=("axes fraction", "data"),
+            xytext=(3, -5 if below else 5), textcoords="offset points",
+            ha="left", va="top" if below else "bottom",
+            color=color, fontsize=7.8, fontweight="bold",
+        )
+
+    _level(plan.get("entry_price"), UP_COL, "Entry")
+    _level(plan.get("sl_price"), STOP_COL, "SL", below=True)
+
+    # --- event markers ----------------------------------------------------
+    def _mark(
+        day: Any,
+        price: Any,
+        marker: str,
+        color: str,
+        label: str,
+        dx: float = 0.0,
+        dy: float = -16.0,
+        ha: str = "center",
+        label_price: Any = None,
+    ) -> None:
+        x = date_to_x.get(str(day or "")[:10])
+        try:
+            p = float(price)
+            lp = float(label_price) if label_price is not None else p
+        except (TypeError, ValueError):
+            return
+        if x is None or p <= 0:
+            return
+        ax.plot([x], [p], marker=marker, color=color, markersize=8, zorder=6,
+                markeredgecolor="#0d1117", markeredgewidth=0.8)
+        ax.annotate(
+            label, xy=(x, lp), xytext=(dx, dy),
+            textcoords="offset points", ha=ha, color=color,
+            fontsize=7.8, fontweight="bold", zorder=7,
+            bbox=dict(boxstyle="round,pad=0.18", facecolor=BG_FIG, edgecolor="none", alpha=0.7),
+        )
+
+    fail_x_for_label = date_to_x.get(str(plan.get("fail_date") or "")[:10])
+    _mark(
+        plan.get("fail_date"), plan.get("fail_close"), "x", STOP_COL, "fail",
+        dx=0, dy=9, label_price=highs[fail_x_for_label] if fail_x_for_label is not None else None,
+    )
+    if pull_x is not None:
+        _mark(plan.get("pullback_date"), lows[pull_x], "v", "#38bdf8", "reset",
+              dx=-12, dy=-12, ha="right")
+    entry_x = date_to_x.get(str(plan.get("entry_date") or "")[:10])
+    if entry_x is not None:
+        _mark(plan.get("entry_date"), lows[entry_x], "^", UP_COL, "entry", dx=10, dy=6, ha="left")
+
+    # Event facts in the (empty) lower-right corner — keeps the last candles legible
+    facts = [
+        f"fail {float(plan.get('fail_close') or 0):,.2f}" if plan.get("fail_close") else "",
+        f"reset {float(plan.get('pullback_close') or 0):,.2f}" if plan.get("pullback_close") else "",
+        f"entry {float(plan.get('entry_price') or 0):,.2f}" if plan.get("entry_price") else "",
+        f"SL {float(plan.get('sl_price') or 0):,.2f}" if plan.get("sl_price") else "",
+        f"risk {float(plan.get('risk_pct') or 0):.2f}%" if plan.get("risk_pct") is not None else "",
+    ]
+    facts = [f for f in facts if f]
+    if facts:
+        ax.annotate(
+            "  ·  ".join(facts), xy=(0.975, 0.02), xycoords="axes fraction",
+            ha="right", va="bottom", color=TEXT_MUTED, fontsize=7.8,
+            bbox=dict(boxstyle="round,pad=0.35", facecolor=BG_FIG, edgecolor=GRID_COL, alpha=0.85),
+            zorder=7,
+        )
+
+    # --- title / subtitle -------------------------------------------------
+    title = f"NSE:{symbol} — Stage-2 Failure → EMA Pullback Entry"
+    bits = []
+    if plan.get("fail_date"):
+        bits.append(f"failed {plan['fail_date']}")
+    if plan.get("sessions_since_fail") is not None:
+        bits.append(f"session {int(plan['sessions_since_fail'])}/{int(plan.get('track_days') or 10)}")
+    if plan.get("risk_pct") is not None:
+        bits.append(f"risk {float(plan['risk_pct']):.2f}%")
+    if plan.get("entry_vwap") is not None:
+        bits.append(f"VWAP ₹{float(plan['entry_vwap']):,.2f}")
+    subtitle = "  •  ".join(bits) if bits else "daily candles with EMA9/EMA15 + VWAP"
+    fig.text(0.06, 0.955, title, color=TEXT_MAIN, fontsize=12.0, fontweight="bold", va="top")
+    fig.text(0.06, 0.918, subtitle, color=TEXT_MUTED, fontsize=8.6, va="top")
+
+    # --- volume + x labels ------------------------------------------------
+    vcols = [UP_COL if closes[i] >= opens[i] else DOWN_COL for i in range(n)]
+    axv.bar(range(n), vols, color=vcols, alpha=0.55, width=0.7)
+    axv.set_ylabel("Volume", color=TEXT_MUTED, fontsize=8)
+    axv.tick_params(colors=TEXT_MUTED, labelsize=8)
+    ax.tick_params(colors=TEXT_MUTED, labelsize=8)
+    ax.legend(loc="lower center", fontsize=8, framealpha=0.25, labelcolor=TEXT_MAIN, ncol=3)
+    step = max(1, n // 8)
+    ticks = list(range(0, n, step))
+    ax.set_xticks(ticks)
+    ax.tick_params(axis="x", labelbottom=False, pad=6)
+    axv.set_xticks(ticks)
+    axv.set_xticklabels([dates[i].strftime("%d %b") for i in ticks], fontsize=8)
+    axv.tick_params(axis="x", pad=6)
+    ax.set_xlim(-0.7, n + 1.0)          # room for the entry marker label
+    pad = max((highs.max() - lows.min()) * 0.06, 0.5)
+    ax.set_ylim(lows.min() - pad, highs.max() + pad)
+
+    fig.savefig(out, dpi=140, facecolor=BG_FIG)
+    plt.close(fig)
+    return out
