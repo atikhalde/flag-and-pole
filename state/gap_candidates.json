@@ -1,6 +1,6 @@
 {
   "version": "Stage-3B v5 (risk 3-25%)",
-  "updated_at_ist": "2026-12-21 12:46 IST",
+  "updated_at_ist": "2026-12-21 13:16 IST",
   "scan_date": "2026-12-21",
   "candidates": [
     {
@@ -24,17 +24,6 @@
       "gap_open_pct": 6.04,
       "gap_close_pct": 5.02,
       "signal_close": 305.15
-    },
-    {
-      "symbol": "HPIL",
-      "company_name": "Hindprakash Industries Limited",
-      "discovered_at_ist": "2026-12-21 12:46 IST",
-      "gap_date": "2026-12-21",
-      "dow": "Mon",
-      "prev_close": 111.37,
-      "gap_open_pct": 7.75,
-      "gap_close_pct": 5.05,
-      "signal_close": 116.99
     }
   ]
 }
