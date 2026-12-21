@@ -212,7 +212,7 @@ dispatch.
 ledger and PDF code against synthetic data:
 
 ```bash
-python scripts/dryrun.py            # 20 checks
+python scripts/dryrun.py            # 23 checks
 python scripts/dryrun.py --quick    # skip the Stage-3 PDF build
 ```
 
@@ -288,7 +288,7 @@ python -m src.run_gap_scan --force --dry-run
 python -m src.run_gap_live_scan --force --dry-run
 
 # 5. Offline end-to-end dry run (no network needed) — drives Stage 1+2+3 with
-#    synthetic OHLCV and asserts 20 invariants. Useful in sandboxes/CI where
+#    synthetic OHLCV and asserts 23 invariants. Useful in sandboxes/CI where
 #    Yahoo & NSE are unreachable.
 python scripts/dryrun.py
 ```
