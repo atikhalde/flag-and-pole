@@ -1,6 +1,6 @@
 {
   "version": "Stage-3B v5 (risk 3-25%)",
-  "updated_at_ist": "2026-12-21 11:16 IST",
+  "updated_at_ist": "2026-12-21 11:31 IST",
   "scan_date": "2026-12-21",
   "candidates": [
     {
@@ -13,6 +13,17 @@
       "gap_open_pct": 6.52,
       "gap_close_pct": 5.58,
       "signal_close": 255.75
+    },
+    {
+      "symbol": "ADVENZYMES",
+      "company_name": "Advanced Enzyme Technologies Limited",
+      "discovered_at_ist": "2026-12-21 11:31 IST",
+      "gap_date": "2026-12-21",
+      "dow": "Mon",
+      "prev_close": 290.55,
+      "gap_open_pct": 6.04,
+      "gap_close_pct": 5.02,
+      "signal_close": 305.15
     }
   ]
 }
