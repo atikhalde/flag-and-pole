@@ -37,6 +37,7 @@ from src.pattern_detector import (
     evaluate_nifty_regime,
 )
 from src.run_visibility import publish_abort, publish_pause, write_job_summary
+from src.stage2_pullback import eod_update as stage2_pullback_eod_update
 from src.telegram_notifier import TelegramNotifier
 from src.universe import fetch_nse_universe
 from src.volume_profile import DailyVolumeProfile
@@ -445,6 +446,50 @@ def run_eod_scan(
     if not dry_run:
         ledger.save()
 
+    # ------------------------------------------------------------------ #
+    # Stage-2 FAILURE → EMA pullback watch (add-on alerts)
+    #
+    # The flag scanner's own alerts are strict PRE_BREAKOUT setups. Some of
+    # them FAIL in Stage-2 instead of breaking out, and those names often give
+    # the cleaner entry a few sessions later (reset under EMA9/EMA15, then a
+    # green reclaim of EMA9 + VWAP). This leg discovers the failures from the
+    # PRE_BREAKOUT alert history, advances the watch on the settled close (the
+    # EOD catch-up for a live tick the scheduler dropped) and owns the state
+    # file. It is deliberately independent of the regime/breadth guards: those
+    # gate breakout alerts, not this separate pullback re-entry.
+    # ------------------------------------------------------------------ #
+    pullback_summary: Dict[str, Any] = {"enabled": False}
+    if not intraday:
+        def _fetch_for_pullback(sym: str) -> pd.DataFrame:
+            df_sym = fetch_daily_single(sym, period=f_cfg["daily_period"], repair_nan_today=False)
+            if drop_incomplete_today and df_sym is not None and not df_sym.empty:
+                df_sym, _ = strip_incomplete_today_bar(df_sym, today_ist)
+            return df_sym
+
+        try:
+            pullback_summary = stage2_pullback_eod_update(
+                cfg=cfg,
+                daily_map=daily_map,
+                session_ledger=session_ledger,
+                notifier=notifier,
+                charts_dir=charts_dir,
+                now=now,
+                dry_run=dry_run,
+                fetch_missing=_fetch_for_pullback,
+                name_map=name_map,
+            )
+        except Exception as exc:  # noqa: BLE001 - the add-on must never break Stage-1
+            logger.exception("Stage-2 pullback watch failed: %s", exc)
+            pullback_summary = {"enabled": True, "error": str(exc)}
+        logger.info(
+            "Stage-2 pullback watch: %d tracked (%d new), %d entry alert(s), %d expired, %d missed",
+            int(pullback_summary.get("watching", 0) or 0),
+            len(pullback_summary.get("discovered", []) or []),
+            len(pullback_summary.get("alerts", []) or []),
+            len(pullback_summary.get("expired", []) or []),
+            len(pullback_summary.get("missed", []) or []),
+        )
+
     # A guard pause is an OPERATIONAL state, not a trading signal. It is recorded
     # in the GitHub job summary and the log only — never sent to Telegram, which
     # is reserved strictly for stock alerts.
@@ -454,18 +499,23 @@ def run_eod_scan(
             "Stage-1 EOD scan — watchlist refreshed, alerts paused",
             f"- {pause_desc}\n"
             f"- **{len(candidates_payload)}** candidate(s) still saved to `state/coiled_candidates.json`\n"
-            f"- No stock alerts dispatched: the market regime/breadth guard is tripped\n"
-            f"- Stage-2 live monitoring stays current and will resume the moment the guard clears\n",
+            f"- No BREAKOUT alerts dispatched: the market regime/breadth guard is tripped\n"
+            f"- Stage-2 live monitoring stays current and will resume the moment the guard clears\n"
+            f"- Stage-2 pullback watch: **{int(pullback_summary.get('watching', 0) or 0)}** tracked,"
+            f" **{len(pullback_summary.get('alerts', []) or [])}** entry alert(s)"
+            f" — this add-on is not gated by the regime/breadth guards\n",
         )
     else:
-        write_job_summary(
-            "Stage-1 EOD scan — complete",
+        body = (
             f"- Candidates: **{len(candidates_payload)}**\n"
             f"- New alerts: **{len(newly_alerted)}**\n"
-            f"- Breadth50: **{breadth_info['breadth50_pct']:.1f}%**\n"
-            if breadth_info["available"]
-            else f"- Candidates: **{len(candidates_payload)}**\n",
+            f"- Stage-2 pullback watch: **{int(pullback_summary.get('watching', 0) or 0)}** tracked"
+            f" ({len(pullback_summary.get('discovered', []) or [])} new failure(s),"
+            f" {len(pullback_summary.get('alerts', []) or [])} entry alert(s))\n"
         )
+        if breadth_info["available"]:
+            body += f"- Breadth50: **{breadth_info['breadth50_pct']:.1f}%**\n"
+        write_job_summary("Stage-1 EOD scan — complete", body)
 
     elapsed = time.time() - t0
     logger.info(
@@ -494,6 +544,7 @@ def run_eod_scan(
         "suppressed_by_dedup": suppressed,
         "top_symbols": [c["symbol"] for c in candidates_payload[:10]],
         "charts_generated": charts_generated,
+        "stage2_pullback": pullback_summary,
     }
 
 

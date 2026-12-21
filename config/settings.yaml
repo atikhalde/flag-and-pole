@@ -187,6 +187,47 @@ gap_scanner:
   max_chart_alerts: 12            # Annotated trade-plan chart PNGs per scan run (Stage-1/2 format);
                                   # alerts beyond the budget fall back to the same caption as text
 
+# =============================================================================
+# Stage-2 FAILURE → EMA9/EMA15 PULLBACK-RECLAIM WATCH (flag-scanner add-on)
+# A stock that received a V2.1 PRE_BREAKOUT alert but then FAILED in Stage-2
+# (rolled over and closed below EMA9/EMA15 within `fail_window_days` sessions
+# instead of breaking out) is tracked for `track_days` sessions. Inside that
+# window a pullback → reclaim pair fires a live "PULLBACK ENTRY" alert:
+#     reset   : Close < EMA9 (or EMA15)          <- `pullback_emas`
+#     reclaim : GREEN candle closing above EMA9 AND above VWAP
+# Entry = reclaim close · SL = pullback low − sl_buffer_pct · EMA9 trail ·
+# max_hold_sessions cap. The Stage-2 live scanner fires it intraday on the
+# forming candle; the Stage-1 EOD scan re-checks the settled close as a
+# catch-up and owns state/stage2_pullback_watch.json. Both legs dedupe through
+# state/daily_alerts.json on trigger PULLBACK_ENTRY (setup = failure date).
+# =============================================================================
+stage2_pullback:
+  enabled: true
+  track_days: 10                  # Watch exactly this many sessions from the failure close
+  fail_window_days: 3             # A "failed next day" setup: look this many sessions after the alert
+  pullback_emas: [EMA9, EMA15]    # Reset candle must close below one of these (see require_below_all)
+  require_below_all: false        # false = OR (below EMA9 *or* EMA15) · true = must close below both
+  require_above_ema9: true        # Reclaim candle must close above EMA9 (the reference chart rule)
+  require_above_ema15: false      # Set true to also demand a close above EMA15
+  require_above_vwap: true        # Reclaim candle must close above VWAP
+  vwap_mode: "daily_typical"      # daily_typical = (H+L+C)/3 of the candle (daily-chart VWAP)
+                                  # rolling       = volume-weighted typical price over N bars
+  rolling_vwap_bars: 20           # Lookback used only when vwap_mode: rolling
+  require_green: true             # Reclaim candle must close above its open
+  min_body_pct: 0.0               # Extra green-body floor in % (0 disables)
+  sl_buffer_pct: 0.02             # SL = pullback swing low − this buffer, floored to the 0.05 tick
+  min_risk_pct: 0.0               # Risk-band gates on the SL distance (0 disables the respective side)
+  max_risk_pct: 0.0               # 0 = alert on every trigger; set e.g. 15 to drop wide-stop outliers
+  max_hold_sessions: 15           # Time-exit reference printed on the alert (EMA9 trail owns the exit)
+  discovery_lookback_days: 15     # Calendar days of PRE_BREAKOUT alert history to scan for new failures
+  max_watch: 60                   # Cap on simultaneously tracked failed setups
+  max_chart_alerts: 6             # Annotated chart PNGs per run (further alerts fall back to text)
+  min_price: 0.0                  # Optional entry-price band (0 disables the respective side)
+  max_price: 0.0
+  ema_fast: 9                     # EMA pair used by the reset / reclaim rules
+  ema_slow: 15
+  ema_warmup_bars: 20             # First N bars skipped so EMA9/EMA15 are settled
+
 intraday_discovery:
   interval_minutes: 30             # Full-universe forming-candle scan, subject to workflow cadence
 

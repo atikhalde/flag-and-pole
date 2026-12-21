@@ -48,12 +48,58 @@ Upgraded to **V2.1 Core + Coil** using a strict In-Sample (`2022–2024`) → Bl
 
 | Stage | Workflow | Schedule (IST) | What It Does |
 |---|---|---|---|
-| **Stage 1 (EOD)** | `.github/workflows/eod_scanner.yml` | **15:47 IST** Mon–Fri (+ manual run) | Checks NIFTY 50 regime + computes live **NSE Breadth50** across all **~2,403 NSE EQ stocks** (`15mo` Daily OHLCV, 0 extra API calls), saves V2.1 Grade A/A+ setups to `state/coiled_candidates.json`, commits state, and sends **Telegram annotated chart alerts** for brand-new setups. |
-| **Stage 2 (Live)** | `.github/workflows/live_scanner.yml` | **Every 10 mins**, 09:17–15:33 IST Mon–Fri | Runs live trigger checks on the EOD and current intraday watchlists (+ `config/custom_watchlist.txt`), and discovers new setups across the universe at most every 30 minutes on today's forming Daily candle (`1d` with automatic NaN-today repair) for **Gap-and-Go**, **Breakout Trigger**, **Spring Retest**, and **Tight Coil Watch**. |
+| **Stage 1 (EOD)** | `.github/workflows/eod_scanner.yml` | **15:47 IST** Mon–Fri (+ manual run) | Checks NIFTY 50 regime + computes live **NSE Breadth50** across all **~2,403 NSE EQ stocks** (`15mo` Daily OHLCV, 0 extra API calls), saves V2.1 Grade A/A+ setups to `state/coiled_candidates.json`, commits state, and sends **Telegram annotated chart alerts** for brand-new setups. The same run also maintains `state/stage2_pullback_watch.json` — it records pre-breakout alerts that **failed** in Stage-2 and acts as the **EOD catch-up** for the pullback-entry alert. |
+| **Stage 2 (Live)** | `.github/workflows/live_scanner.yml` | **Every 10 mins**, 09:17–15:33 IST Mon–Fri | Runs live trigger checks on the EOD and current intraday watchlists (+ `config/custom_watchlist.txt`), and discovers new setups across the universe at most every 30 minutes on today's forming Daily candle (`1d` with automatic NaN-today repair) for **Gap-and-Go**, **Breakout Trigger**, **Spring Retest**, and **Tight Coil Watch**. It also evaluates the **Stage-2 failure → EMA9/EMA15 pullback watch** (see below) on every tick, **even when the breakout guards are paused**, and fires the **PULLBACK ENTRY** alert the moment a failed setup reclaims EMA9 + VWAP on a green forming candle. |
 | **Stage 3 (Backtest)** | `.github/workflows/backtest_scanner.yml` | Manual (`workflow_dispatch`) | Runs zero-look-ahead V2.1 walk-forward historical backtest (`6mo`–`5y`, automatic +1y warmup + `^NSEI` + point-in-time `Breadth50` series) across NSE equities, logs every **Pole, Entry, Breakout, SL, TP1, TP2 & TP3 Date**, generates a multi-page **Executive PDF Report** (Gross + Net of 0.25% NSE costs), uploads artifacts, and sends the PDF to Telegram. |
 | **Stage 3B (Gap Backtest)** | `.github/workflows/backtest_gap_scanner.yml` | Manual (`workflow_dispatch`) | Runs the zero-look-ahead **Gap-Up EMA9/EMA15 Pullback** walk-forward backtest (`6mo`–`5y`, +120d warmup): daily candles that **gap in [5%, 8%] on Mon/Wed and close ≥+5%** (news/event proxy; blow-off gaps ≥8% and Tue/Thu/Fri gap days rejected) → wait ≤4 sessions for a **Low piercing BOTH EMA9 and EMA15** (deep pullback) → **strong green bounce candle closing above EMA9** at an entry price of **₹100–2,000** → **SL below the pullback swing low (−0.02%) inside a 3–25% risk band** (stops tighter than 3% are rejected as whipsaw — `min_risk_pct`; stops more than 25% below entry are structural outliers — `max_risk_pct`; tight caps ≤6/8/10% fail validation) → static trail while candles close above EMA9 → any **close below EMA9 re-anchors the SL below that candle (−0.02%)** → **time exit at the 15-session hold cap** (v6). The v3 gates (DOW Mon/Wed, wait ≤4, entry ₹100–2k) validated on the v2 report (n=1,049): worst-side net PF 1.81 → **4.63**; the v4 SL floor validated on the v3 report (n=337): worst-side net PF 4.23 → **4.92**; the v5 tail ceiling validated on the v4 report (n=282): worst-side net PF 4.76 → **5.94**; the v6 15-session hold cap validated on the v1→v5 horizon study (n=272 complete windows): worst-side net PF 5.47 → **5.80**, avg net +8.08% → **+8.60%**, net%/day +0.581 → **+0.804**, avg hold 13.9 → **10.7d** (paired sign test 83 better / 33 worse, p<0.001; see `GAP_BACKTEST_ANALYSIS.md` §8–11). Logs every **Gap, Touch, Bounce/Entry, SL, EMA9-Break & Exit Date**, generates the multi-page **Executive PDF Report** (Gross + Net of 0.25% NSE costs), uploads artifacts, and sends the PDF to Telegram. Two **USER FILTERS** apply on top of the gates: **signal close > ₹100** (`gap_pullback.min_signal_price`, enforced at the gap-day gate in both the backtest and the scanners) and **market cap > ₹1000 Cr** (`gap_pullback.min_market_cap_cr` — Yahoo quotes cached in `state/market_caps.json` for 7 days, applied to the backtest's traded symbols; runs abort if <50% of them are verifiable, unquotable symbols otherwise fail open). |
 | **Stage 3B (Gap EOD scan)** | `.github/workflows/gap_eod_scanner.yml` | **15:53 IST** Mon–Fri (+ manual run) | Runs the live **Gap-Up EMA Pullback** scan on today's settled candle: validates the fetch first (≥50% of symbols and universe breadth, else it aborts **before** any alert), discovers new **[5%, 8%] Mon/Wed gap days** (close ≥+5%, ₹100–2,000, engine-identical gates) into `state/gap_candidates.json`, evaluates the queue head for the **bounce entry** (touch ≤4 sessions after the gap, bounce candle closing above EMA9, SL below the pullback swing −0.02% inside the 3–25% band) into `state/gap_positions.json`, manages open positions (monotonic EMA9-break re-anchor, SL-first gap-through exits, 15-session time exit) and sends **Telegram** alerts for new watches, bounce entries and gap exits **in the Stage-1/2 caption format (header link + facts + 🎯 TRADE PLAN block) with an annotated trade-plan chart PNG** — text caption as the fallback on chart failure or when the per-run budget `gap_scanner.max_chart_alerts` is spent — deduped per day/symbol/gap via `state/gap_daily_alerts.json`. The **price > ₹100 / market cap > ₹1000 Cr** USER FILTERS run at discovery and at entry (quotes from `state/market_caps.json`; unquoted symbols fail open). Then commits the gap state files (including the market-cap cache). |
 | **Stage 3B (Gap Live monitor)** | `.github/workflows/gap_live_scanner.yml` | **Every 10 min**, 09:23–15:39 IST Mon–Fri (+ manual run) | Monitors open positions + candidate queue heads on today's forming candle: strict **stop-breach alerts** (gap-through stop hit at the open or intraday low, or an EMA9-break exit re-anchored to a higher stop) and **trail-move alerts** (the engine's monotonic ratchet: a close below EMA9 re-anchors the stop below that candle), plus **forming-bar bounce entries** for candidates — every alert deduped against the EOD scan so nothing is sent twice, and every alert carries the same **Stage-1/2-style trade-plan chart + caption** as the EOD leg (forming entries also re-check the **market-cap / signal-price USER FILTERS**). No discovery (a gap needs the settled close) and no position removal (the EOD scan owns state); if more than half the monitored symbols fail the fetch it aborts without alerting. |
+
+---
+
+## Stage-2 Failure → EMA9/EMA15 Pullback Watch (add-on)
+
+Not every *pre-breakout* alert breaks out. Some names fail in Stage-2 — instead of clearing the
+shelf the next session they roll over and close back under **EMA9/EMA15**. Those failed setups
+routinely offer a cleaner entry a few sessions later: a reset under the EMAs, then a green candle
+that reclaims them. This add-on automates exactly that, and it is the only part of the scanner that
+alerts on a **failure** rather than on a coiled flag.
+
+**Lifecycle**
+
+1. **Failure** — a symbol with a `PRE_BREAKOUT` row in `state/daily_alerts.json` closes below the
+   pullback EMA(s) within `fail_window_days` (default **3**) sessions of that alert
+   (default `pullback_emas: [EMA9, EMA15]`, `require_below_all: false` → *below EMA9 **or** EMA15*).
+2. **Watch** — the symbol is tracked for exactly `track_days` (**10**) sessions from the failure
+   close, in `state/stage2_pullback_watch.json`.
+3. **Trigger** — the first *pullback → reclaim* pair inside that window:
+   - **reset candle:** `Close < EMA9` (or EMA15, see config)
+   - **next candle:** **green** (`Close > Open`) **and** `Close > EMA9` **and** `Close > VWAP`
+4. **Alert** — `🔁 PULLBACK ENTRY` with entry, SL, risk, the failure/reset/reclaim dates and an
+   annotated trade-plan chart, in the Stage-1/2 caption format.
+
+**Trade plan printed on the alert:** Entry = the reclaim close · SL = pullback swing low
+(min Low from the failure) − `sl_buffer_pct` (0.02%), floored to the 0.05 tick · **trail**:
+the stop re-anchors under any later `Close < EMA9` (monotonic) · exit on the stop or at
+`max_hold_sessions` (15) — no fixed TP, the EMA9 trail owns the exit.
+
+**VWAP on a daily candle** is `(High + Low + Close) / 3`, i.e. the value a daily chart plots, which
+makes `Close > VWAP` equivalent to *the close sits in the upper half of that candle's own range*.
+Set `stage2_pullback.vwap_mode: rolling` to use a volume-weighted average over
+`rolling_vwap_bars` instead.
+
+**Live, not EOD** — the Stage-2 live workflow (`live_scanner.yml`) evaluates **today's forming
+candle** at every ~10-minute tick and fires as soon as the reclaim qualifies, so the alert arrives
+mid-session. The Stage-1 EOD run re-evaluates the **settled close** as a **catch-up** (a dropped
+scheduler tick still gets its alert, and it is the leg that owns the state file). Both legs write
+through the shared `state/daily_alerts.json` ledger on trigger `PULLBACK_ENTRY` with the **failure
+date** as the setup key, so a live alert is never repeated by the EOD leg and one failure can alert
+at most once. The add-on is deliberately **independent of the regime/breadth guards** — those gate
+breakout alerts, not this separate re-entry.
+
+Everything lives under `stage2_pullback` in `config/settings.yaml` (`enabled` kills it in one flag).
+`scripts/dryrun.py` exercises both legs offline: it feeds a synthetic *alert → failure → reset →
+reclaim* chain through the real Stage-1 and Stage-2 code paths.
 
 ---
 
@@ -166,7 +212,7 @@ dispatch.
 ledger and PDF code against synthetic data:
 
 ```bash
-python scripts/dryrun.py            # 19 checks
+python scripts/dryrun.py            # 23 checks
 python scripts/dryrun.py --quick    # skip the Stage-3 PDF build
 ```
 
@@ -242,7 +288,7 @@ python -m src.run_gap_scan --force --dry-run
 python -m src.run_gap_live_scan --force --dry-run
 
 # 5. Offline end-to-end dry run (no network needed) — drives Stage 1+2+3 with
-#    synthetic OHLCV and asserts 19 invariants. Useful in sandboxes/CI where
+#    synthetic OHLCV and asserts 23 invariants. Useful in sandboxes/CI where
 #    Yahoo & NSE are unreachable.
 python scripts/dryrun.py
 ```
