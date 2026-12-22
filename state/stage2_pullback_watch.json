@@ -1,6 +1,51 @@
 {
   "version": "stage2-pullback v1",
-  "updated_at_ist": null,
+  "updated_at_ist": "2026-12-22 15:30:49 IST",
   "watch": [],
-  "history": []
+  "history": [
+    {
+      "symbol": "BBOX",
+      "company_name": "Black Box Limited",
+      "alert_date": "2026-12-14",
+      "setup_date": "2026-12-07",
+      "status": "missed",
+      "state": "missed",
+      "created_at_ist": "2026-12-22 15:30:49 IST",
+      "fail_date": "2026-12-15",
+      "fail_close": 1021.35,
+      "fail_ema9": 1033.88,
+      "fail_ema15": 1000.84,
+      "fail_vwap": 1026.05,
+      "failed_below": [
+        "EMA9"
+      ],
+      "sessions_after_alert": 1,
+      "alert_close": 1065.45,
+      "closed_at_ist": "2026-12-22 15:30:49 IST",
+      "entry_date": "2026-12-16",
+      "entry_price": 1039.45
+    },
+    {
+      "symbol": "MANCREDIT",
+      "company_name": "Mangal Credit and Fincorp Limited",
+      "alert_date": "2026-12-14",
+      "setup_date": "2026-12-08",
+      "status": "missed",
+      "state": "missed",
+      "created_at_ist": "2026-12-22 15:30:49 IST",
+      "fail_date": "2026-12-16",
+      "fail_close": 289.45,
+      "fail_ema9": 292.32,
+      "fail_ema15": 284.67,
+      "fail_vwap": 293.82,
+      "failed_below": [
+        "EMA9"
+      ],
+      "sessions_after_alert": 2,
+      "alert_close": 300.7,
+      "closed_at_ist": "2026-12-22 15:30:49 IST",
+      "entry_date": "2026-12-18",
+      "entry_price": 295.85
+    }
+  ]
 }
