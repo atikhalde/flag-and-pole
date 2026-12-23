@@ -63,4 +63,5 @@ jobs:
           path: |
             output/backtest/gap_touch_pdc_report.pdf
             output/backtest/gap_touch_pdc_trades.csv
+            output/backtest/gap_touch_pdc_touch_horizon_report.md
           if-no-files-found: warn

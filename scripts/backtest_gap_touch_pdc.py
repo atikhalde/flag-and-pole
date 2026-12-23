@@ -268,13 +268,62 @@ def main() -> None:
     data = fetch_daily_batch(sym_list, period=f"{args.years}y")
 
     all_trades: List[GapPullbackTrade] = []
+    horizon_rows: List[Dict[str, Any]] = []
     for sym, df in data.items():
-        all_trades.extend(backtest_symbol_touch_pdc(sym, name_map.get(sym, sym), df, cfg))
+        sym_trades = backtest_symbol_touch_pdc(sym, name_map.get(sym, sym), df, cfg)
+        if not sym_trades:
+            continue
+        closes = df["Close"].to_numpy(dtype=float)
+        date_to_idx = {_fmt_dt(dt): i for i, dt in enumerate(df.index)}
+        n_bars = len(closes)
+        for t in sym_trades:
+            idx = date_to_idx.get(t.entry_date)
+            row = t.to_dict()
+            for h in (3, 5, 10):
+                if idx is not None and idx + h < n_bars and t.entry_price > 0:
+                    row[f"fwd_ret_{h}d"] = round((float(closes[idx + h]) / t.entry_price - 1.0) * 100.0, 2)
+                else:
+                    row[f"fwd_ret_{h}d"] = None
+            horizon_rows.append(row)
+        all_trades.extend(sym_trades)
 
     all_trades.sort(key=lambda t: t.entry_date)
+    horizon_rows.sort(key=lambda r: r["entry_date"])
 
     # Full summary using the existing Stage 3B summary engine
     summary = compute_gap_summary(all_trades)
+
+    # 3-way Touch EMA x (3d, 5d, 10d) forward-return comparison report
+    md_lines = [
+        "# Touch EMA × Holding Period (3d / 5d / 10d) Report",
+        "",
+        "| Touch Type | Horizon | n | Win Rate | Profit Factor | Avg Return | Median Return |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    for touch_key, label in [
+        ("EMA9/EMA15", "9+15 (both EMAs)"),
+        ("EMA15", "EMA15 only"),
+        ("EMA9", "EMA9 only"),
+    ]:
+        subset = [r for r in horizon_rows if r.get("touch_ema") == touch_key]
+        for h in (3, 5, 10):
+            vals = [r[f"fwd_ret_{h}d"] for r in subset if r.get(f"fwd_ret_{h}d") is not None]
+            if not vals:
+                md_lines.append(f"| {label} | {h}d | 0 | - | - | - | - |")
+                continue
+            wins = [v for v in vals if v > 0]
+            losses = [v for v in vals if v <= 0]
+            pf = sum(wins) / abs(sum(losses)) if losses and sum(losses) != 0 else float("inf")
+            wr = len(wins) / len(vals) * 100.0
+            avg = sum(vals) / len(vals)
+            med = float(np.median(vals))
+            md_lines.append(f"| {label} | {h}d | {len(vals)} | {wr:.1f}% | {pf:.2f} | {avg:+.2f}% | {med:+.2f}% |")
+
+    md_path = ROOT / "output/backtest/gap_touch_pdc_touch_horizon_report.md"
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    md_text = "\n".join(md_lines) + "\n"
+    md_path.write_text(md_text, encoding="utf-8")
+    print(md_text)
 
     meta: Dict[str, Any] = {
         "title": "Gap-Up EMA9/EMA15 Touch + PDC Pullback Backtest Report",
@@ -309,12 +358,11 @@ def main() -> None:
 
     out_csv = ROOT / args.out_csv
     out_csv.parent.mkdir(parents=True, exist_ok=True)
-    if all_trades:
-        rows = [t.to_dict() for t in all_trades]
+    if horizon_rows:
         with out_csv.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+            writer = csv.DictWriter(f, fieldnames=list(horizon_rows[0].keys()))
             writer.writeheader()
-            writer.writerows(rows)
+            writer.writerows(horizon_rows)
 
     logger.info("Saved PDF report to %s and %d trades to %s", out_pdf, len(all_trades), out_csv)
 
