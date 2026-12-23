@@ -1,6 +1,6 @@
 {
   "version": "Stage-3B v5 (risk 3-25%)",
-  "updated_at_ist": "2026-12-23 09:46 IST",
+  "updated_at_ist": "2026-12-23 10:01 IST",
   "scan_date": "2026-12-23",
   "candidates": [
     {
@@ -101,6 +101,28 @@
       "gap_open_pct": 6.76,
       "gap_close_pct": 6.87,
       "signal_close": 7728.0
+    },
+    {
+      "symbol": "ANTELOPUS",
+      "company_name": "Antelopus Selan Energy Limited",
+      "discovered_at_ist": "2026-12-23 10:01 IST",
+      "gap_date": "2026-12-23",
+      "dow": "Wed",
+      "prev_close": 749.65,
+      "gap_open_pct": 5.98,
+      "gap_close_pct": 6.54,
+      "signal_close": 798.65
+    },
+    {
+      "symbol": "NEAGI",
+      "company_name": "Neelamalai Agro Industries Limited",
+      "discovered_at_ist": "2026-12-23 10:01 IST",
+      "gap_date": "2026-12-23",
+      "dow": "Wed",
+      "prev_close": 3150.1,
+      "gap_open_pct": 5.05,
+      "gap_close_pct": 5.05,
+      "signal_close": 3309.1
     }
   ]
 }
