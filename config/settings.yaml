@@ -182,6 +182,9 @@ gap_scanner:
   #   run_gap_live_scan  — intraday: SL-breach, trail re-anchor & forming-entry
   #                        alerts on the monitored symbols only
   alert_on_discovery: true        # Telegram "GAP WATCH" when a new gap day is found
+                                  # (not sent when the gap close is above gap_pullback.max_entry_price;
+                                  # the stock is still tracked and can still fire an entry)
+  settle_buffer_min: 15           # EOD scanner ignores today's candle until 15:30 IST + this many minutes
   live_enabled: true              # Intraday leg on/off (EOD scanner always runs)
   max_watchlist: 80               # Cap on simultaneous pending gap candidates
   max_chart_alerts: 12            # Annotated trade-plan chart PNGs per scan run (Stage-1/2 format);

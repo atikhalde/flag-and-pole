@@ -49,6 +49,8 @@ jobs:
         run: |
           mkdir -p output
           SUMMARY="output/gap_scan_summary.json"
+          # --force only overrides the trading-day guard; an unfinished candle
+          # is never evaluated, so intraday dispatches are harmless.
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             python -m src.run_gap_scan --force --summary-out "$SUMMARY"
           else
@@ -65,7 +67,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir -p /tmp/gh_state_out
-          for file in gap_candidates.json gap_positions.json gap_daily_alerts.json; do
+          for file in gap_candidates.json gap_positions.json gap_daily_alerts.json market_caps.json; do
             [ ! -f "state/$file" ] || cp "state/$file" "/tmp/gh_state_out/$file"
           done
 
@@ -73,7 +75,7 @@ jobs:
             git fetch origin "${{ github.ref_name }}"
             git reset --hard "origin/${{ github.ref_name }}"
             mkdir -p state
-            for file in gap_candidates.json gap_positions.json; do
+            for file in gap_candidates.json gap_positions.json market_caps.json; do
               if [ -f "/tmp/gh_state_out/$file" ]; then
                 cp "/tmp/gh_state_out/$file" "state/$file"
               fi

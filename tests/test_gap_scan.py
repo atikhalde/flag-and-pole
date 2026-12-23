@@ -466,6 +466,117 @@ class TestEodRunnerWiring(unittest.TestCase):
         self.assertEqual(summary.get("charts_sent", 0), 0)
 
 
+class TestEodSettledCandlesOnly(unittest.TestCase):
+    """--force dispatches during market hours must never act on a forming bar."""
+
+    HOLD = (107.0, 108.0, 105.0, 107.0)
+    BOUNCE = (102.5, 104.5, 100.9, 104.0)
+    RED = (102.5, 104.5, 100.0, 100.95)
+
+    def setUp(self) -> None:
+        self.cfg = load_config()
+        self._tmp = tempfile.TemporaryDirectory()
+        self.state_dir = Path(self._tmp.name)
+        self.cfg["runtime"]["state_dir"] = self._tmp.name
+        self.cfg["runtime"]["charts_dir"] = self._tmp.name
+        self.sent: list[str] = []
+        self._seed()
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _seed(self, **extra) -> None:
+        (self.state_dir / "gap_candidates.json").write_text(json.dumps({"candidates": [{
+            "symbol": "X", "gap_date": "2026-11-30", "dow": "Mon", "prev_close": 100.0,
+            "gap_open_pct": 6.0, "gap_close_pct": 7.0, "signal_close": 107.0, **extra,
+        }]}), encoding="utf-8")
+
+    def _candidates(self):
+        return json.loads((self.state_dir / "gap_candidates.json").read_text())["candidates"]
+
+    def _scan(self, hh: int, mm: int, after, gap=(106.0, 108.0, 105.5, 107.0), scale: float = 1.0):
+        """Gap Mon 2026-11-30, then `after` sessions; clock = last bar's date."""
+        import src.run_gap_scan as m
+        from datetime import datetime
+        from src.market_hours import IST
+
+        bars = [tuple(x * scale for x in b) for b in [FLAT] * 40 + [gap] + list(after)]
+        df = _df(bars, start="2026-10-05")
+        self.assertEqual(str(df.index[40].date()), "2026-11-30")
+        last = df.index[-1]
+        now = datetime(last.year, last.month, last.day, hh, mm, tzinfo=IST)
+
+        def fake_notifier(*a, **k):
+            inst = MagicMock()
+            inst.send_photo.side_effect = lambda path, text: self.sent.append(text) or True
+            return inst
+
+        with patch.object(m, "now_ist", return_value=now), \
+             patch.object(m, "fetch_nse_universe", return_value=(["X"], {"X": "X Ltd"})), \
+             patch.object(m, "fetch_daily_batch", return_value={"X": df}), \
+             patch.object(m, "check_fetch_integrity", return_value=(False, "")), \
+             patch.object(m, "fetch_market_cap_cr", return_value=5000.0), \
+             patch.object(m, "generate_gap_chart"), \
+             patch.object(m, "TelegramNotifier", side_effect=fake_notifier):
+            return m.run_gap_scan(self.cfg, force=True)
+
+    def test_last_window_day_is_not_expired_before_the_close(self) -> None:
+        three = [self.HOLD] * 3
+        morning = self._scan(9, 45, three + [(106.0, 106.5, 105.5, 106.0)])
+        self.assertEqual((morning["expired"], morning["candidates_pending"]), (0, 1))
+        close = self._scan(15, 53, three + [(104.0, 107.0, 100.9, 106.0)])
+        self.assertEqual(close["entries_today"], 1)
+        self.assertIn("GAP-PULLBACK ENTRY", self.sent[-1])
+
+    def test_last_window_day_still_expires_after_the_close(self) -> None:
+        close = self._scan(15, 53, [self.HOLD] * 4)
+        self.assertEqual((close["expired"], close["candidates_pending"]), (1, 0))
+
+    def test_forming_risk_does_not_reject_for_good(self) -> None:
+        morning = self._scan(10, 0, [(101.5, 102.4, 100.9, 102.3)])   # risk < 3%
+        self.assertEqual((morning["rejected"], morning["candidates_pending"]), (0, 1))
+        self.assertEqual(self._scan(15, 53, [(101.5, 104.8, 100.9, 104.5)])["entries_today"], 1)
+
+    def test_forming_bounce_is_not_a_confirmed_entry(self) -> None:
+        self.assertEqual(self._scan(10, 0, [self.BOUNCE])["entries_today"], 0)
+        close = self._scan(15, 53, [self.RED])
+        self.assertEqual((close["entries_today"], close["candidates_pending"]), (0, 1))
+        self.assertEqual(self.sent, [])
+
+    def test_bar_is_settled_only_after_the_buffer(self) -> None:
+        self.assertEqual(self._scan(15, 31, [self.BOUNCE])["entries_today"], 0)
+        self.assertEqual(self._scan(15, 45, [self.BOUNCE])["entries_today"], 1)
+
+    def test_gap_day_is_discovered_only_at_the_close(self) -> None:
+        (self.state_dir / "gap_candidates.json").unlink()
+        self.assertEqual(self._scan(9, 46, [])["watches_today"], 0)
+        self.assertEqual(self._scan(15, 53, [])["watches_today"], 1)
+        self.assertTrue(self._candidates()[0]["gap_settled"])
+
+    def test_queued_candidate_is_rechecked_against_the_settled_gap_day(self) -> None:
+        faded = (106.0, 108.0, 102.5, 103.0)                       # +3% at the close
+        # Gap bar still forming: keep it queued, decide nothing.
+        summary = self._scan(10, 0, [], gap=faded)
+        self.assertEqual((summary["invalidated"], summary["candidates_pending"]), (0, 1))
+        summary = self._scan(15, 53, [], gap=faded)
+        self.assertEqual((summary["invalidated"], summary["candidates_pending"]), (1, 0))
+
+    def test_queued_candidate_is_refreshed_with_settled_values(self) -> None:
+        self._seed(signal_close=109.0, gap_close_pct=9.0)
+        self._scan(15, 53, [self.HOLD])
+        cand = self._candidates()[0]
+        self.assertEqual((cand["signal_close"], cand["gap_close_pct"], cand["gap_settled"]), (107.0, 7.0, True))
+
+    def test_above_entry_band_is_tracked_without_a_watch_alert(self) -> None:
+        (self.state_dir / "gap_candidates.json").unlink()
+        summary = self._scan(15, 53, [], scale=19.0)               # gap close 2033
+        self.assertEqual((summary["candidates_pending"], summary["above_entry_band"]), (1, 1))
+        self.assertEqual(self.sent, [])
+        # Pullback lands back inside the band (bounce close 1976) -> entry fires.
+        self.assertEqual(self._scan(15, 53, [self.BOUNCE], scale=19.0)["entries_today"], 1)
+        self.assertIn("GAP-PULLBACK ENTRY", self.sent[-1])
+
+
 class TestLiveRunnerWiring(unittest.TestCase):
     """Intraday monitor: forming-bar SL breach detected and alerted."""
 
