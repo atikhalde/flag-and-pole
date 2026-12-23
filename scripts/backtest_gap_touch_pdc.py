@@ -35,7 +35,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.config_loader import load_settings
+from src.config_loader import load_config
 from src.gap_backtester import (
     _floor_tick,
     _fmt_dt,
@@ -255,21 +255,30 @@ def main() -> None:
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    cfg = load_settings(str(ROOT / "config" / "settings.yaml"))
+    cfg = load_config(ROOT / "config" / "settings.yaml")
 
-    from src.data_fetcher import fetch_stock_data_batch
-    from src.universe import load_nse_universe
+    from src.data_fetcher import fetch_daily_batch
 
     if args.symbols:
-        universe = [(s.strip(), s.strip()) for s in args.symbols.split(",") if s.strip()]
+        universe = [
+            (s.strip().removesuffix(".NS").upper(), s.strip().removesuffix(".NS").upper())
+            for s in args.symbols.split(",")
+            if s.strip()
+        ]
     else:
-        uni = load_nse_universe(str(ROOT / "data" / "nse_universe.csv"))
-        universe = [(row["symbol"], row.get("name", row["symbol"])) for row in uni]
+        csv_path = ROOT / "data" / "nse_universe.csv"
+        universe = []
+        with csv_path.open(encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                sym = (row.get("SYMBOL") or row.get("symbol") or "").strip().removesuffix(".NS").upper()
+                name = (row.get("NAME OF COMPANY") or row.get("name") or sym).strip()
+                if sym:
+                    universe.append((sym, name))
 
     logger.info("Fetching %d symbols (%dy daily OHLCV)...", len(universe), args.years)
     sym_list = [s for s, _ in universe]
     name_map = dict(universe)
-    data = fetch_stock_data_batch(sym_list, period=f"{args.years}y")
+    data = fetch_daily_batch(sym_list, period=f"{args.years}y")
 
     all_trades: List[Dict[str, Any]] = []
     for sym, df in data.items():
