@@ -13,6 +13,12 @@ EQ universe and drives the validated backtest rules end-to-end:
   3. DISCOVER new gap days (allowed weekday, open +5..8%, close >= +5%)
              -> candidate watchlist (one queue per symbol, engine order).
 
+Only SETTLED candles are evaluated: before 15:30 IST + `settle_buffer_min`,
+today's forming bar is dropped (also with --force, which only overrides the
+trading-day guard). Every decision here is final — entry, expiry and rejection
+all remove the candidate — so none may be taken on a half-formed candle. The
+intraday leg (`src/run_gap_live_scan`) owns the forming-candle alerts.
+
 Data-integrity aborts (Yahoo/NSE outage) leave state untouched, exactly like
 Stage-1. Telegram alerts are deduplicated per (day, symbol, gap_date, trigger)
 by state/gap_daily_alerts.json.
@@ -49,6 +55,8 @@ from src.gap_scanner import (
     format_watch_alert,
     group_candidates,
     manage_position,
+    recheck_gap_day,
+    watch_alert_actionable,
 )
 from src.market_cap import fetch_market_cap_cr, market_cap_ok
 from src.market_hours import is_nse_candle_incomplete_today, is_nse_trading_day, now_ist
@@ -101,7 +109,10 @@ def run_gap_scan(
     f_cfg = cfg["fetcher"]
     t_cfg = cfg["telegram"]
 
-    drop_incomplete_today = (not force) and is_nse_candle_incomplete_today(now)
+    # Never relaxed by `force`: schedulers dispatch this workflow intraday.
+    drop_incomplete_today = is_nse_candle_incomplete_today(
+        now, settle_buffer_min=int(s_cfg.get("settle_buffer_min", 15))
+    )
     today_ist = now.date()
     if drop_incomplete_today:
         logger.info(
@@ -249,6 +260,8 @@ def run_gap_scan(
         "data_missing": 0,
         "suppressed": 0,
         "mcap_filtered": 0,
+        "invalidated": 0,
+        "above_entry_band": 0,
         "charts_sent": 0,
     }
 
@@ -327,6 +340,15 @@ def run_gap_scan(
             stats["data_missing"] += 1
             kept_candidates.extend(queue)
             continue
+        if not head.get("gap_settled"):
+            check = recheck_gap_day(df, head, cfg)
+            if check["status"] == "invalid":
+                stats["invalidated"] += 1
+                logger.info("Candidate %s gap %s dropped: gap day failed its gates at the close", sym, head.get("gap_date"))
+                kept_candidates.extend(queue[1:])
+                continue
+            if check["status"] == "valid":
+                head.update(check["gap"], gap_settled=True)
         ema9, ema15 = compute_ema_for(df, cfg)
         decision = entry_decision(df, ema9, ema15, head, cfg, market_cap_cr=_mcap(sym))
         status = decision.get("status")
@@ -415,12 +437,16 @@ def run_gap_scan(
                 "company_name": name_map.get(sym, sym),
                 "discovered_at_ist": ts_ist,
                 **gap,
+                "gap_settled": True,
             }
             candidates.append(cand)
             known_keys.add((sym_u, gap["gap_date"]))
             discovered += 1
             stats["watches"] += 1
-            if bool(s_cfg.get("alert_on_discovery", True)):
+            if not watch_alert_actionable(cand, cfg):
+                stats["above_entry_band"] += 1
+                logger.info("WATCH %s tracked without an alert: close %.2f is above the entry band", sym_u, cand["signal_close"])
+            elif bool(s_cfg.get("alert_on_discovery", True)):
                 text = format_watch_alert(cand, cfg, tv_tpl)
                 if not _send(TRIGGER_GAP_WATCH, sym_u, gap["gap_date"], text,
                              chart_plan=dict(cand, kind="watch")):
@@ -452,6 +478,7 @@ def run_gap_scan(
         f"- Pending candidates: **{len(candidates)}** (new watches: {stats['watches']})\n"
         f"- Open positions: **{len(positions)}** (entries: {stats['entries']}, exits: {stats['exits']})\n"
         f"- Expired: {stats['expired']} · Rejected at gates: {stats['rejected']} · Missed: {stats['missed']}\n"
+        f"- Dropped (gap failed at the close): {stats['invalidated']} · Tracked without alert (above entry band): {stats['above_entry_band']}\n"
         f"- Market-cap floor filtered: {stats['mcap_filtered']} · Trade-plan charts sent: {stats['charts_sent'] if 'charts_sent' in stats else 0}\n",
     )
     logger.info(
@@ -474,6 +501,8 @@ def run_gap_scan(
         "data_missing": stats["data_missing"],
         "suppressed_by_dedup": stats["suppressed"],
         "mcap_filtered": stats["mcap_filtered"],
+        "invalidated": stats["invalidated"],
+        "above_entry_band": stats["above_entry_band"],
         "charts_sent": charts_sent,
         "dry_run": bool(dry_run),
     }
@@ -482,7 +511,7 @@ def run_gap_scan(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Stage-3B Gap-Up EMA Pullback Daily EOD Scanner")
     parser.add_argument("--config", default=None, help="Path to settings.yaml")
-    parser.add_argument("--force", action="store_true", help="Run even on weekends/holidays")
+    parser.add_argument("--force", action="store_true", help="Run even on weekends/holidays (never evaluates an unfinished candle)")
     parser.add_argument("--limit", type=int, default=0, help="Limit number of symbols scanned (for testing)")
     parser.add_argument("--dry-run", action="store_true", help="No Telegram, no state writes")
     parser.add_argument("--no-live-refresh", action="store_true", help="Use bundled data/nse_universe.csv only")

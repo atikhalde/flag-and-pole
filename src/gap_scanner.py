@@ -131,6 +131,30 @@ def detect_gap_day(df: pd.DataFrame, cfg: Dict[str, Any], idx: Optional[int] = N
     }
 
 
+def recheck_gap_day(df: pd.DataFrame, candidate: Dict[str, Any], cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Re-run the gap-day gates on the candidate's own gap bar, for candidates
+    queued from a forming candle (no `gap_settled` flag). `df` must hold
+    settled bars only.
+
+    Status: unsettled (gap bar not in the data yet) / valid (+ settled `gap`
+    payload) / invalid (the gap day did not hold its gates into the close).
+    """
+    k = int(df.index.get_indexer([pd.Timestamp(str(candidate["gap_date"]))])[0])
+    if k < 0:
+        return {"status": "unsettled"}
+    gap = detect_gap_day(df, cfg, idx=k)
+    return {"status": "valid", "gap": gap} if gap is not None else {"status": "invalid"}
+
+
+def watch_alert_actionable(candidate: Dict[str, Any], cfg: Dict[str, Any]) -> bool:
+    """False when the gap-day close is above the entry band: such a stock is
+    still tracked (a deep pullback can bring it back inside the band, exactly
+    as in the backtest) but a GAP WATCH alert for it would be noise."""
+    max_entry = _gates(cfg)["max_entry"]
+    return max_entry <= 0.0 or float(candidate.get("signal_close") or 0.0) <= max_entry
+
+
 def entry_decision(
     df: pd.DataFrame,
     ema9: Any,

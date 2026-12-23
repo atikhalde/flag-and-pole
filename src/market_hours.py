@@ -52,16 +52,19 @@ def is_nse_market_open(dt: datetime | None = None, buffer_after_close_min: int =
     return open_dt <= dt <= close_dt
 
 
-def is_nse_candle_incomplete_today(dt: datetime | None = None) -> bool:
+def is_nse_candle_incomplete_today(dt: datetime | None = None, settle_buffer_min: int = 0) -> bool:
     """
     Return True on an NSE trading day before the 15:30 IST closing bell,
     when any daily bar stamped with today's date from yfinance is partial/incomplete.
     At or after 15:30 IST (and on weekends/holidays), returns False.
+    `settle_buffer_min` extends the cutoff past the bell for callers that need
+    the exchange's final close rather than the last traded price.
     """
     dt = dt or now_ist()
     if not is_nse_trading_day(dt.date()):
         return False
-    return dt.time() < MARKET_CLOSE
+    settled_at = datetime.combine(dt.date(), MARKET_CLOSE, tzinfo=IST) + timedelta(minutes=settle_buffer_min)
+    return dt < settled_at
 
 
 def session_elapsed_minutes(dt: datetime | None = None) -> float:
