@@ -51,10 +51,12 @@ from src.gap_scanner import (
     entry_decision,
     format_entry_alert,
     format_exit_alert,
+    format_pdc_addon_alert,
     format_trail_alert,
     format_watch_alert,
     group_candidates,
     manage_position,
+    pdc_addon_entry_decision,
     recheck_gap_day,
     watch_alert_actionable,
 )
@@ -350,6 +352,12 @@ def run_gap_scan(
             if check["status"] == "valid":
                 head.update(check["gap"], gap_settled=True)
         ema9, ema15 = compute_ema_for(df, cfg)
+        # Additive [ADD-ON: 9+15 PDC] alert (runs in parallel; old Stage 3B alert untouched)
+        pdc_d = pdc_addon_entry_decision(df, head, cfg)
+        if pdc_d is not None:
+            pdc_d["company_name"] = head.get("company_name") or name_map.get(sym, sym)
+            pdc_text = format_pdc_addon_alert(pdc_d, cfg, tv_tpl, forming=False)
+            _send("pdc_addon_eod", sym, str(pdc_d.get("gap_date") or ""), pdc_text)
         decision = entry_decision(df, ema9, ema15, head, cfg, market_cap_cr=_mcap(sym))
         status = decision.get("status")
         if status == "pending":
