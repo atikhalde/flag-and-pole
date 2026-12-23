@@ -41,9 +41,11 @@ from src.gap_scanner import (
     entry_decision,
     format_breach_alert,
     format_entry_alert,
+    format_pdc_addon_alert,
     format_trail_alert,
     group_candidates,
     manage_position,
+    pdc_addon_entry_decision,
 )
 from src.market_cap import fetch_market_cap_cr, market_cap_ok
 from src.market_hours import is_nse_market_open, now_ist
@@ -260,6 +262,12 @@ def run_gap_live_scan(
         if df is None or df.empty or not queue:
             continue
         ema9, ema15 = compute_ema_for(df, cfg)
+        # Additive [ADD-ON: 9+15 PDC] live forming alert (old Stage 3B alert untouched)
+        pdc_d = pdc_addon_entry_decision(df, queue[0], cfg)
+        if pdc_d is not None:
+            pdc_d["company_name"] = queue[0].get("company_name") or sym
+            pdc_text = format_pdc_addon_alert(pdc_d, cfg, tv_tpl, forming=True)
+            _send("pdc_addon_live", sym, str(pdc_d.get("gap_date") or ""), pdc_text)
         decision = entry_decision(df, ema9, ema15, queue[0], cfg, market_cap_cr=_mcap(sym))
         if decision.get("status") != "entry":
             continue

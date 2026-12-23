@@ -516,3 +516,121 @@ def compute_ema_for(df: pd.DataFrame, cfg: Dict[str, Any]):
     backtest's `fetcher.daily_period` so values are identical)."""
     g = _gates(cfg)
     return compute_ema_pairs(df["Close"].to_numpy(dtype=float), g["fast"], g["slow"])
+
+
+def pdc_addon_entry_decision(
+    df: pd.DataFrame,
+    candidate: Dict[str, Any],
+    cfg: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """
+    Additive 9+15 Touch + PDC Pullback entry decision (does NOT alter Stage 3B
+    `entry_decision`). Fires ONLY when:
+      - Gap day % is in [5.0, 7.0] (opt_max_gap_pct default 7.0)
+      - Dip candle (after gap day, within max_wait_days) has Low <= EMA9 AND <= EMA15
+      - The NEXT candle (touch_idx + 1, latest bar in df) closes > EMA9 AND > PDC
+      - Entry price in [min_entry_price, max_entry_price]
+      - Initial risk % in [5.0, 12.0] (opt_min_risk_pct/opt_max_risk_pct)
+    """
+    if df is None or len(df) < 25:
+        return None
+    g_cfg = cfg.get("gap_pullback", {})
+    g = _gates(cfg)
+    gap_pct = float(candidate.get("gap_open_pct", 0.0))
+    opt_max_gap = float(g_cfg.get("opt_max_gap_pct", 7.0))
+    if gap_pct < g["min_gap"] or gap_pct > opt_max_gap:
+        return None
+
+    gap_date = str(candidate.get("gap_date") or "")
+    if not gap_date:
+        return None
+
+    dates = [_fmt_dt(ts) for ts in df.index]
+    try:
+        gap_idx = dates.index(gap_date)
+    except ValueError:
+        return None
+
+    n = len(df)
+    entry_idx = n - 1
+    max_wait = int(g["max_wait"])
+    if entry_idx <= gap_idx + 1 or entry_idx > gap_idx + max_wait:
+        return None
+
+    lows = df["Low"].to_numpy(dtype=float)
+    closes = df["Close"].to_numpy(dtype=float)
+    ema9, ema15 = compute_ema_pairs(closes, g["fast"], g["slow"])
+    touch_tol = float(g_cfg.get("ema_touch_tolerance_pct", 0.0)) / 100.0
+
+    # Dip candle must be the candle immediately BEFORE entry_idx
+    touch_idx = entry_idx - 1
+    hit9 = lows[touch_idx] <= ema9[touch_idx] * (1.0 + touch_tol)
+    hit15 = lows[touch_idx] <= ema15[touch_idx] * (1.0 + touch_tol)
+    if not (hit9 and hit15):
+        return None
+
+    # Entry candle must close > EMA9 AND > PDC (dip candle's close)
+    pdc = float(closes[touch_idx])
+    entry_price = float(closes[entry_idx])
+    if not (entry_price > float(ema9[entry_idx]) and entry_price > pdc):
+        return None
+
+    if g["min_entry"] > 0.0 and entry_price < g["min_entry"]:
+        return None
+    if g["max_entry"] > 0.0 and entry_price > g["max_entry"]:
+        return None
+
+    swing_low = float(np.min(lows[gap_idx + 1 : entry_idx + 1]))
+    sl_buffer = float(g["sl_buffer"])
+    sl_price = _floor_tick(swing_low * (1.0 - sl_buffer / 100.0))
+    if sl_price <= 0 or sl_price >= entry_price:
+        return None
+
+    risk_pct = (entry_price - sl_price) / entry_price * 100.0
+    opt_min_risk = float(g_cfg.get("opt_min_risk_pct", 5.0))
+    opt_max_risk = float(g_cfg.get("opt_max_risk_pct", 12.0))
+    if risk_pct < opt_min_risk or risk_pct > opt_max_risk:
+        return None
+
+    return {
+        "symbol": str(candidate.get("symbol") or "").strip().upper(),
+        "company_name": str(candidate.get("company_name") or candidate.get("symbol") or ""),
+        "gap_date": gap_date,
+        "gap_open_pct": round(gap_pct, 2),
+        "touch_date": dates[touch_idx],
+        "touch_ema": "9+15",
+        "entry_date": dates[entry_idx],
+        "entry_price": round(entry_price, 2),
+        "pdc": round(pdc, 2),
+        "ema9_entry": round(float(ema9[entry_idx]), 2),
+        "swing_low": round(swing_low, 2),
+        "sl_price": round(sl_price, 2),
+        "risk_pct": round(risk_pct, 2),
+        "wait_days": int(entry_idx - gap_idx),
+        "hold_cap": int(g_cfg.get("opt_max_hold_days", 5)),
+    }
+
+
+def format_pdc_addon_alert(
+    d: Dict[str, Any],
+    cfg: Dict[str, Any],
+    tv_url_template: str = "",
+    forming: bool = False,
+) -> str:
+    """Format the additive [ADD-ON: 9+15 PDC] Telegram alert (distinct from Stage 3B)."""
+    link = _tv_link(d["symbol"], tv_url_template)
+    sym = html.escape(str(d["symbol"]))
+    name = html.escape(str(d.get("company_name") or sym)[:30])
+    tag = "LIVE FORMING" if forming else "EOD CONFIRMED"
+    head = (
+        f"🆕 <b>[ADD-ON: 9+15 PDC] {tag}: <a href='{link}'>{sym}</a></b> ({name})"
+        if link
+        else f"🆕 <b>[ADD-ON: 9+15 PDC] {tag}: {sym}</b> ({name})"
+    )
+    return "\n".join([
+        head,
+        f"📅 Gap {d['gap_date']} (+{d['gap_open_pct']:.1f}%) → 9+15 Dip {d['touch_date']} → Entry {d['entry_date']} ({d['wait_days']}d)",
+        f"💹 Entry: <b>₹{d['entry_price']:.2f}</b> (&gt; EMA9 ₹{d['ema9_entry']:.2f} &amp; &gt; PDC ₹{d['pdc']:.2f})",
+        f"🛡 SL: <b>₹{d['sl_price']:.2f}</b> (swing low ₹{d['swing_low']:.2f}, risk {d['risk_pct']:.1f}%)",
+        f"⏳ Suggested hold cap: <b>{d['hold_cap']} sessions</b> (or SL hit / EMA9 break trail)",
+    ])
