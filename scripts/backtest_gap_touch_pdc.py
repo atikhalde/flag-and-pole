@@ -48,7 +48,11 @@ from src.gap_backtester import (
     compute_ema_pairs,
     compute_gap_summary,
 )
-from src.pdf_report_gap import generate_gap_backtest_pdf
+from src.pdf_report_gap import (
+    _render_summary_page,
+    _render_top_trades_chart_page,
+    _render_trade_table_pages,
+)
 
 logger = logging.getLogger("backtest_gap_touch_pdc")
 
@@ -348,13 +352,107 @@ def main() -> None:
         "entry_rule": "Next candle after EMA9/15 touch closes > EMA9 AND > PDC",
     }
 
-    out_pdf = generate_gap_backtest_pdf(
-        trades=all_trades,
-        summary=summary,
-        meta=meta,
-        output_pdf_path=ROOT / args.out_pdf,
-        daily_map=data,
-    )
+    # Render full multi-page PDF INCLUDING the Touch EMA x 3d/5d/10d page as Page 2
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    def _render_touch_horizon_page(pdf_obj: PdfPages, page_num: int, total_pages: int) -> None:
+        fig = plt.figure(figsize=(11.69, 8.27))
+        fig.patch.set_facecolor("white")
+        fig.text(0.04, 0.94, "TOUCH EMA × HOLDING PERIOD (3d / 5d / 10d) COMPARISON",
+                 fontsize=15, fontweight="bold", color="#0f172a")
+        fig.text(0.04, 0.91, "Close-to-close forward returns from entry close, split by dip candle touch type",
+                 fontsize=9, color="#475569")
+        fig.text(0.96, 0.94, f"Page {page_num} / {total_pages}", fontsize=9, color="#64748b", ha="right")
+
+        cols = ["Touch Type", "Horizon", "n", "Win Rate", "Profit Factor", "Avg Return", "Median Return"]
+        table_data = []
+        bar_labels = []
+        bar_avgs = []
+        bar_colors = []
+        color_map = {"EMA9/EMA15": "#16a34a", "EMA15": "#2563eb", "EMA9": "#f59e0b"}
+
+        for touch_key, label in [
+            ("EMA9/EMA15", "9+15 (both EMAs)"),
+            ("EMA15", "EMA15 only"),
+            ("EMA9", "EMA9 only"),
+        ]:
+            subset = [r for r in horizon_rows if r.get("touch_ema") == touch_key]
+            for h in (3, 5, 10):
+                vals = [r[f"fwd_ret_{h}d"] for r in subset if r.get(f"fwd_ret_{h}d") is not None]
+                if not vals:
+                    table_data.append([label, f"{h}d", "0", "-", "-", "-", "-"])
+                    continue
+                wins = [v for v in vals if v > 0]
+                losses = [v for v in vals if v <= 0]
+                pf = sum(wins) / abs(sum(losses)) if losses and sum(losses) != 0 else float("inf")
+                wr = len(wins) / len(vals) * 100.0
+                avg = sum(vals) / len(vals)
+                med = float(np.median(vals))
+                table_data.append([
+                    label, f"{h}d", str(len(vals)), f"{wr:.1f}%",
+                    f"{pf:.2f}" if np.isfinite(pf) else "inf",
+                    f"{avg:+.2f}%", f"{med:+.2f}%",
+                ])
+                bar_labels.append(f"{label.split(' ')[0]}\n{h}d")
+                bar_avgs.append(avg)
+                bar_colors.append(color_map[touch_key])
+
+        ax_tbl = fig.add_axes([0.04, 0.45, 0.92, 0.42])
+        ax_tbl.axis("off")
+        tbl = ax_tbl.table(cellText=table_data, colLabels=cols, loc="center", cellLoc="center")
+        tbl.auto_set_font_size(False)
+        tbl.set_fontsize(9.5)
+        tbl.scale(1.0, 1.8)
+        for (r_i, c_i), cell in tbl.get_celld().items():
+            cell.set_edgecolor("#e2e8f0")
+            if r_i == 0:
+                cell.set_facecolor("#0f172a")
+                cell.set_text_props(color="white", fontweight="bold")
+            elif r_i in (1, 2, 3):
+                cell.set_facecolor("#f0fdf4")
+            elif r_i in (4, 5, 6):
+                cell.set_facecolor("#eff6ff")
+            else:
+                cell.set_facecolor("#fffbeb")
+
+        ax_bar = fig.add_axes([0.08, 0.08, 0.84, 0.30])
+        x = np.arange(len(bar_labels))
+        ax_bar.bar(x, bar_avgs, color=bar_colors, edgecolor="#0f172a", linewidth=0.4)
+        ax_bar.axhline(0, color="#64748b", linewidth=0.8)
+        ax_bar.set_xticks(x)
+        ax_bar.set_xticklabels(bar_labels, fontsize=8.5)
+        ax_bar.set_ylabel("Avg Forward Return %", fontsize=9)
+        ax_bar.set_title("Average Forward Return % by Touch EMA and Holding Period", fontsize=10, fontweight="bold")
+        for i, v in enumerate(bar_avgs):
+            ax_bar.text(i, v + (0.15 if v >= 0 else -0.35), f"{v:+.2f}%", ha="center", va="bottom" if v >= 0 else "top", fontsize=7.5)
+        ax_bar.grid(axis="y", linestyle="--", alpha=0.35)
+        ax_bar.spines["top"].set_visible(False)
+        ax_bar.spines["right"].set_visible(False)
+
+        pdf_obj.savefig(fig)
+        plt.close(fig)
+
+    out_pdf = ROOT / args.out_pdf
+    out_pdf.parent.mkdir(parents=True, exist_ok=True)
+    rows_per_page = 22
+    n_table_pages = (len(all_trades) + rows_per_page - 1) // rows_per_page if all_trades else 0
+    has_gallery = bool(data and any(t.symbol in data and t.return_pct > 0 for t in all_trades))
+    total_pages = 1 + 1 + n_table_pages + (1 if has_gallery else 0)
+
+    with PdfPages(out_pdf) as pdf:
+        _render_summary_page(pdf, all_trades, summary, meta, total_pages=total_pages)
+        _render_touch_horizon_page(pdf, page_num=2, total_pages=total_pages)
+        next_page = _render_trade_table_pages(
+            pdf, all_trades, meta, start_page_num=3, total_pages=total_pages, rows_per_page=rows_per_page
+        )
+        if has_gallery:
+            _render_top_trades_chart_page(pdf, all_trades, data, meta, page_num=next_page, total_pages=total_pages)
+        d = pdf.infodict()
+        d["Title"] = "Gap-Up EMA9/EMA15 Touch + PDC Pullback Backtest Report"
+        d["Author"] = "NSE Flag-and-Pole Scanner"
 
     out_csv = ROOT / args.out_csv
     out_csv.parent.mkdir(parents=True, exist_ok=True)
