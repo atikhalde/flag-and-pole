@@ -1,7 +1,7 @@
 {
   "version": "Stage-3B v5 (risk 3-25%)",
-  "updated_at_ist": "2026-12-22 23:07 IST",
-  "scan_date": "2026-12-22",
+  "updated_at_ist": "2026-12-23 09:46 IST",
+  "scan_date": "2026-12-23",
   "candidates": [
     {
       "symbol": "BELRISE",
@@ -24,6 +24,83 @@
       "gap_open_pct": 6.04,
       "gap_close_pct": 5.02,
       "signal_close": 305.15
+    },
+    {
+      "symbol": "CGCL",
+      "company_name": "Capri Global Capital Limited",
+      "discovered_at_ist": "2026-12-23 09:46 IST",
+      "gap_date": "2026-12-23",
+      "dow": "Wed",
+      "prev_close": 199.04,
+      "gap_open_pct": 5.0,
+      "gap_close_pct": 7.89,
+      "signal_close": 214.75
+    },
+    {
+      "symbol": "EMUDHRA",
+      "company_name": "eMudhra Limited",
+      "discovered_at_ist": "2026-12-23 09:46 IST",
+      "gap_date": "2026-12-23",
+      "dow": "Wed",
+      "prev_close": 611.35,
+      "gap_open_pct": 5.47,
+      "gap_close_pct": 7.03,
+      "signal_close": 654.3
+    },
+    {
+      "symbol": "GOCOLORS",
+      "company_name": "Go Fashion (India) Limited",
+      "discovered_at_ist": "2026-12-23 09:46 IST",
+      "gap_date": "2026-12-23",
+      "dow": "Wed",
+      "prev_close": 241.55,
+      "gap_open_pct": 7.62,
+      "gap_close_pct": 8.82,
+      "signal_close": 262.85
+    },
+    {
+      "symbol": "IIRM",
+      "company_name": "IIRM Holdings India Limited",
+      "discovered_at_ist": "2026-12-23 09:46 IST",
+      "gap_date": "2026-12-23",
+      "dow": "Wed",
+      "prev_close": 102.96,
+      "gap_open_pct": 5.84,
+      "gap_close_pct": 8.77,
+      "signal_close": 111.99
+    },
+    {
+      "symbol": "TCPLPACK",
+      "company_name": "TCPL Packaging Limited",
+      "discovered_at_ist": "2026-12-23 09:46 IST",
+      "gap_date": "2026-12-23",
+      "dow": "Wed",
+      "prev_close": 4110.0,
+      "gap_open_pct": 7.08,
+      "gap_close_pct": 7.37,
+      "signal_close": 4413.1
+    },
+    {
+      "symbol": "TRUALT",
+      "company_name": "TruAlt Bioenergy Limited",
+      "discovered_at_ist": "2026-12-23 09:46 IST",
+      "gap_date": "2026-12-23",
+      "dow": "Wed",
+      "prev_close": 226.35,
+      "gap_open_pct": 7.53,
+      "gap_close_pct": 7.95,
+      "signal_close": 244.35
+    },
+    {
+      "symbol": "VADILALIND",
+      "company_name": "Vadilal Industries Limited",
+      "discovered_at_ist": "2026-12-23 09:46 IST",
+      "gap_date": "2026-12-23",
+      "dow": "Wed",
+      "prev_close": 7231.5,
+      "gap_open_pct": 6.76,
+      "gap_close_pct": 6.87,
+      "signal_close": 7728.0
     }
   ]
 }
