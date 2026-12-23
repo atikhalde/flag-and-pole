@@ -1,6 +1,6 @@
 {
   "version": "Stage-3B v5 (risk 3-25%)",
-  "updated_at_ist": "2026-12-23 10:46 IST",
+  "updated_at_ist": "2026-12-23 11:46 IST",
   "scan_date": "2026-12-23",
   "candidates": [
     {
@@ -11,8 +11,9 @@
       "dow": "Mon",
       "prev_close": 242.23,
       "gap_open_pct": 6.52,
-      "gap_close_pct": 5.58,
-      "signal_close": 255.75
+      "gap_close_pct": 15.46,
+      "signal_close": 279.67,
+      "gap_settled": true
     },
     {
       "symbol": "ADVENZYMES",
@@ -22,8 +23,9 @@
       "dow": "Mon",
       "prev_close": 290.55,
       "gap_open_pct": 6.04,
-      "gap_close_pct": 5.02,
-      "signal_close": 305.15
+      "gap_close_pct": 5.25,
+      "signal_close": 305.8,
+      "gap_settled": true
     },
     {
       "symbol": "CGCL",
