@@ -1,0 +1,66 @@
+name: Gap-Up EMA9/15 Touch + PDC Pullback Backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      years:
+        description: "Historical lookback years (1, 2, 3, 5)"
+        required: false
+        default: "5"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+          - "5"
+      symbols:
+        description: "Optional comma-separated symbols (leave blank for full NSE universe)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backtest-gap-touch-pdc
+  cancel-in-progress: false
+
+jobs:
+  backtest-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Gap-Up EMA9/15 Touch + PDC Pullback Backtest
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          ARGS="--years ${{ inputs.years || '5' }}"
+          if [ -n "${{ inputs.symbols }}" ]; then
+            ARGS="$ARGS --symbols ${{ inputs.symbols }}"
+          fi
+          python scripts/backtest_gap_touch_pdc.py $ARGS
+
+      - name: Upload Backtest Report & Trades CSV
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gap-touch-pdc-backtest-report
+          path: |
+            output/backtest/gap_touch_pdc_report.md
+            output/backtest/gap_touch_pdc_trades.csv
+          if-no-files-found: warn
