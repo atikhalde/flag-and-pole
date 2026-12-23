@@ -55,12 +55,12 @@ jobs:
           fi
           python scripts/backtest_gap_touch_pdc.py $ARGS
 
-      - name: Upload Backtest Report & Trades CSV
+      - name: Upload Backtest PDF Report & Trades CSV
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: gap-touch-pdc-backtest-report
           path: |
-            output/backtest/gap_touch_pdc_report.md
+            output/backtest/gap_touch_pdc_report.pdf
             output/backtest/gap_touch_pdc_trades.csv
           if-no-files-found: warn
