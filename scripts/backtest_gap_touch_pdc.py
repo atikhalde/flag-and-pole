@@ -72,13 +72,13 @@ def backtest_symbol_touch_pdc(
     ema_fast_n = int(g_cfg.get("ema_fast", 9))
     ema_slow_n = int(g_cfg.get("ema_slow", 15))
     min_gap = float(g_cfg.get("min_gap_pct", 5.0))
-    max_gap = float(g_cfg.get("max_gap_pct", 8.0))
+    max_gap = float(g_cfg.get("opt_max_gap_pct", 7.0))
     min_close_gain = float(g_cfg.get("min_close_gain_pct", 5.0))
     max_wait = max(1, int(g_cfg.get("max_wait_days", 4)))
     touch_tol = float(g_cfg.get("ema_touch_tolerance_pct", 0.0)) / 100.0
     sl_buffer = float(g_cfg.get("sl_buffer_pct", 0.02))
-    min_risk = float(g_cfg.get("min_risk_pct", 3.0))
-    max_risk = float(g_cfg.get("max_risk_pct", 25.0))
+    min_risk = float(g_cfg.get("opt_min_risk_pct", 5.0))
+    max_risk = float(g_cfg.get("opt_max_risk_pct", 12.0))
     min_entry = float(g_cfg.get("min_entry_price", 100.0))
     max_entry = float(g_cfg.get("max_entry_price", 2000.0))
     min_signal_price = float(g_cfg.get("min_signal_price", 0.0))
@@ -143,16 +143,16 @@ def backtest_symbol_touch_pdc(
         if min_signal_price > 0.0 and closes[g] <= min_signal_price:
             continue
 
-        # Rule 4 (variant): first dip candle whose Low touches EMA9 OR EMA15
+        # Rule 4 (optimized): first dip candle whose Low touches BOTH EMA9 AND EMA15 (9+15)
         window_end = min(n - 1, g + max_wait)
         touch_idx: Optional[int] = None
         touch_ema = ""
         for j in range(g + 1, window_end + 1):
             hit9 = lows[j] <= ema9[j] * (1.0 + touch_tol)
             hit15 = lows[j] <= ema15[j] * (1.0 + touch_tol)
-            if hit9 or hit15:
+            if hit9 and hit15:
                 touch_idx = j
-                touch_ema = "EMA9/EMA15" if (hit9 and hit15) else ("EMA9" if hit9 else "EMA15")
+                touch_ema = "EMA9/EMA15"
                 break
         if touch_idx is None:
             continue
@@ -271,10 +271,25 @@ def main() -> None:
     name_map = dict(universe)
     data = fetch_daily_batch(sym_list, period=f"{args.years}y")
 
+    # Regime gate: Nifty 50 Close > EMA20 on the gap date (fail-open if unavailable)
+    nifty_ok_dates: Optional[set] = None
+    try:
+        from src.data_fetcher import fetch_nifty_benchmark
+        nifty_df = fetch_nifty_benchmark(period=f"{args.years}y")
+        if nifty_df is not None and len(nifty_df) >= 20:
+            n_close = nifty_df["Close"].astype(float)
+            n_ema20 = n_close.ewm(span=20, adjust=False).mean()
+            nifty_ok_dates = {_fmt_dt(dt) for dt, ok in (n_close > n_ema20).items() if bool(ok)}
+            logger.info("Regime gate active: Nifty 50 Close > EMA20 (%d / %d days bullish)", len(nifty_ok_dates), len(nifty_df))
+    except Exception as exc:
+        logger.warning("Nifty regime gate skipped (%s)", exc)
+
     all_trades: List[GapPullbackTrade] = []
     horizon_rows: List[Dict[str, Any]] = []
     for sym, df in data.items():
         sym_trades = backtest_symbol_touch_pdc(sym, name_map.get(sym, sym), df, cfg)
+        if nifty_ok_dates is not None:
+            sym_trades = [t for t in sym_trades if t.gap_date in nifty_ok_dates]
         if not sym_trades:
             continue
         closes = df["Close"].to_numpy(dtype=float)
@@ -335,21 +350,21 @@ def main() -> None:
         "universe_size": len(universe),
         "symbols_fetched": len(data),
         "min_gap_pct": g_cfg.get("min_gap_pct", 5.0),
-        "max_gap_pct": g_cfg.get("max_gap_pct", 8.0),
+        "max_gap_pct": g_cfg.get("opt_max_gap_pct", 7.0),
         "allowed_gap_dows": g_cfg.get("allowed_gap_dows", ["Mon", "Wed"]),
         "min_close_gain_pct": g_cfg.get("min_close_gain_pct", 5.0),
         "max_wait_days": g_cfg.get("max_wait_days", 4),
-        "require_both_ema_touch": False,
+        "require_both_ema_touch": True,
         "min_entry_price": g_cfg.get("min_entry_price", 100.0),
         "max_entry_price": g_cfg.get("max_entry_price", 2000.0),
         "min_signal_price": g_cfg.get("min_signal_price", 0.0),
         "ema_fast": g_cfg.get("ema_fast", 9),
         "ema_slow": g_cfg.get("ema_slow", 15),
         "sl_buffer_pct": g_cfg.get("sl_buffer_pct", 0.02),
-        "min_risk_pct": g_cfg.get("min_risk_pct", 3.0),
-        "max_risk_pct": g_cfg.get("max_risk_pct", 25.0),
+        "min_risk_pct": g_cfg.get("opt_min_risk_pct", 5.0),
+        "max_risk_pct": g_cfg.get("opt_max_risk_pct", 12.0),
         "max_hold_days": g_cfg.get("max_hold_days", 15),
-        "entry_rule": "Next candle after EMA9/15 touch closes > EMA9 AND > PDC",
+        "entry_rule": "9+15 touch -> next candle Close > EMA9 & > PDC | Nifty>EMA20",
     }
 
     # Render full multi-page PDF INCLUDING the Touch EMA x 3d/5d/10d page as Page 2
