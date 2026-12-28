@@ -1,32 +1,8 @@
 {
   "version": "Stage-3B v5 (risk 3-25%)",
-  "updated_at_ist": "2026-12-28 15:33 IST",
+  "updated_at_ist": "2026-12-28 15:48 IST",
   "scan_date": "2026-12-28",
   "candidates": [
-    {
-      "symbol": "BELRISE",
-      "company_name": "Belrise Industries Limited",
-      "discovered_at_ist": "2026-12-21 09:34 IST",
-      "gap_date": "2026-12-21",
-      "dow": "Mon",
-      "prev_close": 242.23,
-      "gap_open_pct": 6.52,
-      "gap_close_pct": 15.46,
-      "signal_close": 279.67,
-      "gap_settled": true
-    },
-    {
-      "symbol": "ADVENZYMES",
-      "company_name": "Advanced Enzyme Technologies Limited",
-      "discovered_at_ist": "2026-12-21 11:31 IST",
-      "gap_date": "2026-12-21",
-      "dow": "Mon",
-      "prev_close": 290.55,
-      "gap_open_pct": 6.04,
-      "gap_close_pct": 5.25,
-      "signal_close": 305.8,
-      "gap_settled": true
-    },
     {
       "symbol": "CGCL",
       "company_name": "Capri Global Capital Limited",
