@@ -1,31 +1,6 @@
 {
   "version": "Stage-3B v5 (risk 3-25%)",
-  "updated_at_ist": "2026-12-30 14:46 IST",
+  "updated_at_ist": "2026-12-30 15:46 IST",
   "scan_date": "2026-12-30",
-  "candidates": [
-    {
-      "symbol": "CGCL",
-      "company_name": "Capri Global Capital Limited",
-      "discovered_at_ist": "2026-12-23 09:46 IST",
-      "gap_date": "2026-12-23",
-      "dow": "Wed",
-      "prev_close": 199.04,
-      "gap_open_pct": 5.0,
-      "gap_close_pct": 13.42,
-      "signal_close": 225.76,
-      "gap_settled": true
-    },
-    {
-      "symbol": "INDOTECH",
-      "company_name": "Indo Tech Transformers Limited",
-      "discovered_at_ist": "2026-12-23 16:31 IST",
-      "gap_date": "2026-12-23",
-      "dow": "Wed",
-      "prev_close": 1984.1,
-      "gap_open_pct": 6.93,
-      "gap_close_pct": 10.0,
-      "signal_close": 2182.5,
-      "gap_settled": true
-    }
-  ]
+  "candidates": []
 }
