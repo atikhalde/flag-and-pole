@@ -1,19 +1,19 @@
 {
   "version": "V2.1 Core + Coil",
-  "updated_at_ist": "2027-01-01 10:30:45 IST",
+  "updated_at_ist": "2027-01-01 11:30:43 IST",
   "scan_date": "2027-01-01",
   "dropped_incomplete_live_bar": false,
   "universe_scanned": 2473,
   "nifty_regime": {
     "available": true,
     "regime_ok": true,
-    "ret20_pct": -1.46,
-    "ret63_pct": 11.26,
+    "ret20_pct": -1.47,
+    "ret63_pct": 11.25,
     "above_50sma": true,
-    "nifty_close": 25274.45,
+    "nifty_close": 25270.8,
     "as_of": "2027-01-01",
     "nse_breadth50_pct": 24.7,
-    "nse_breadth_above": 596,
+    "nse_breadth_above": 597,
     "nse_breadth_total": 2416,
     "breadth_ok": false
   },
@@ -22,7 +22,7 @@
     "enforced": true,
     "breadth_ok": false,
     "breadth50_pct": 24.7,
-    "above_count": 596,
+    "above_count": 597,
     "total_count": 2416,
     "min_threshold_pct": 40.0,
     "as_of": "2027-01-01"
